@@ -50,3 +50,21 @@ def test_never_writes_into_the_repository_or_over_a_result(tmp_path, capsys):
 def test_stops_at_the_cost_cap(tmp_path, capsys):
     assert run(tmp_path, "--limit-usd", "0.005") == 1
     assert "상한" in capsys.readouterr().out
+
+
+def test_a_month_is_made_from_the_weekly_results_and_refills_the_rest(tmp_path, capsys):
+    assert run(tmp_path, out="weeks/w1") == 0
+    capsys.readouterr()
+    more = ["--kind", "monthly", "--weeklies", str(tmp_path / "weeks")]
+    assert run(tmp_path, *more, out="month") == 0
+    said = capsys.readouterr().out
+    assert "확정한 주간호로 넣은 것 1건, 새로 찾을 주 4주" in said and "[plan] done" in said
+    assert "지어낸 소식" not in said
+    issue = json.loads((tmp_path / "month/issue.json").read_text(encoding="utf-8"))
+    assert [m["number"] for m in issue["made_from"]] == [1]
+    assert issue["content"]["deep"]["title"]["text"] and len(issue["content"]["flow"]["weeks"]) == 5
+
+
+def test_a_month_needs_no_weekly(tmp_path, capsys):
+    assert run(tmp_path, "--kind", "monthly") == 0
+    assert "넣은 것 0건, 새로 찾을 주 5주" in capsys.readouterr().out

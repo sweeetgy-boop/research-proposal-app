@@ -11,9 +11,13 @@ from rra.application.ports.periodical_writer import (
     WriteRequest,
 )
 from rra.domain.models.periodical import FoundItem
+from rra.domain.rules.periodical_period import weeks_of
 from tests.adapters.test_cover_painter import BRIEF, painter, picture
+from tests.application.test_write_monthly import ALL as MONTH_PAGES
+from tests.application.test_write_monthly import ITEMS as MONTH_ITEMS
+from tests.application.test_write_monthly import PLAN
 from tests.application.test_write_periodical import ITEMS, LEAD, PAGE
-from tests.periodical_ai import CFG, WEEK, ScriptedLLM, writer
+from tests.periodical_ai import CFG, MONTH, WEEK, ScriptedLLM, monthly_writer, writer
 
 ROW = {"title": "밤의 점검", "reason": "이유.", "items": ["n1"]}
 FOUND = [FoundItem(source="fake", lane="news", title="제목", text="첫 문장. 둘째.")] * 2
@@ -52,6 +56,18 @@ async def test_every_writer_pays_and_stops_at_the_cap(name, real):
         assert got.kind == "weekly"
     with pytest.raises(CostCapReached):
         await call(made, Spending(limit_usd=1, spent_usd=1))
+
+
+@pytest.mark.parametrize("real", [True, False])
+async def test_every_writer_writes_a_month_from_the_chosen_plan(real):
+    made = monthly_writer(ScriptedLLM(*MONTH_PAGES)) if real else FakePeriodicalWriter()
+    ask, spending = WriteRequest(MONTH, MONTH_ITEMS, plan=PLAN), Spending()
+    got = await made.write(ask, spending=spending)
+    assert got.kind == "monthly" and got.deep.title.text and got.highlights
+    assert [w.start for w in got.flow.weeks] == [w.start for w in weeks_of(MONTH)]
+    assert spending.spent_usd > 0
+    with pytest.raises(CostCapReached):
+        await made.write(ask, spending=Spending(limit_usd=1, spent_usd=1))
 
 
 @pytest.mark.parametrize("real", [True, False])

@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 8967502102512d7f */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 69d29872d50038b2 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -131,10 +131,14 @@ export interface components {
             /** @default null */
             day?: string | null;
             /** @default false */
+            happened?: boolean;
+            /** @default false */
             strong?: boolean;
             text?: components["schemas"]["Sentence"];
         };
         DeepArticle: {
+            /** @default  */
+            about?: string;
             body?: components["schemas"]["Sentence"][];
             dark?: components["schemas"]["NoteBlock"];
             diagrams?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"])[];
@@ -230,6 +234,8 @@ export interface components {
             hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];
             insights?: components["schemas"]["Sentence"][];
+            /** @default false */
+            insights_checked?: boolean;
             /**
              * @default monthly
              * @constant
@@ -267,6 +273,8 @@ export interface components {
             title_before?: string;
             /** @default  */
             url?: string;
+            /** @default 0 */
+            weight?: number;
             /** @default  */
             why?: string;
         };
@@ -408,6 +416,7 @@ export interface components {
             key?: string;
             /** @default  */
             label?: string;
+            names?: components["schemas"]["SeenName"][];
             /** @default  */
             quote?: string;
             /** @default  */
@@ -431,6 +440,11 @@ export interface components {
             /** @default  */
             work?: string;
         };
+        SeenName: {
+            key: string;
+            near: string;
+            word: string;
+        };
         Sentence: {
             bold?: string[];
             /**
@@ -443,6 +457,8 @@ export interface components {
             text?: string;
         };
         Side: {
+            /** @default  */
+            about?: string;
             /** @default  */
             label?: string;
             lines?: string[];

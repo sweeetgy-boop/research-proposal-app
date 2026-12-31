@@ -1,7 +1,7 @@
 # 주간·월간 정기 보고서 (ADR 0147) — 연구동향보고서의 [주간·월간]. 주제별 보고서는 trends.yaml.
 # 끄면(enabled: false) /v1/periodicals 아래는 404, /healthz features.periodicals 는 false.
-# 켜는 것은 견본과 나란히 비교한 그림을 소유자가 확인한 뒤다. 월간은 따로 켠다(monthly.enabled).
-enabled: false
+# 2026-12-31 소유자 지시로 켰다. 월간은 따로 켜고 끈다(monthly.enabled). 예약(schedule)과 견주기(compare)는 꺼 둔다.
+enabled: true
 masthead: 철도 연구동향
 department: 철도연구원 기술연구처
 
@@ -20,6 +20,15 @@ fields:                     # 분야 — 분야별 소식의 차례. keywords �
   - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, 탈선, 건널목, 승강장 안전문, railway safety, derailment, level crossing]}
   - {id: operation, label: 운영, keywords: [열차 운행, 배차, 다이어그램, 개통, 혼잡, 운임, 역사, train timetable, train scheduling, railway operation]}
   - {id: ai_data, label: AI·데이터, keywords: [인공지능, 디지털 트윈, 빅데이터, 자율주행 열차, railway machine learning, railway digital twin]}
+
+# 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
+home_names:
+  Seoul: 서울 지하철
+  Busan: 부산 도시철도
+  Daegu: 대구 도시철도
+  Incheon: 인천 도시철도
+  Gwangju: 광주 도시철도
+  Daejeon: 대전 도시철도
 
 # 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름(compose_ext/_periodical_sources),
 # options 는 그 어댑터가 읽는다(모르는 칸이면 시작할 때 오류). 새 주소는 security.yaml allowed_domains 에도 적는다.
@@ -164,7 +173,9 @@ find:
   # 제목에 이 말이 있으면 행정 공고로 보아 뒤로 돌린다
   behind: [docket, miscellaneous, qualification, certification, hours of service, petition,
            request to amend, amendments to, information collection, comment period, 설명회, 채용, 입찰, 인사발령,
-           공청회, 説明会, パブリックコメント]
+           공청회, 説明会, パブリックコメント,
+           # 사람의 움직임을 알리는 자료 — 괄호까지 적는다("자동정비"·"경부고속"·"인사이트" 가 걸리지 않게)
+           '동정]', ' 동정', '인사]', '부고]', 인사 발령, 승진 인사, 임원 인사]
   # 소식의 뜻을 바꾸는 말 — 두 제목 가운데 하나에만 있으면 "같은 소식일 수 있음" 을 알리지 않고, 출처
   # 제목을 고칠 때 뺄 수 없다
   turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
@@ -187,7 +198,7 @@ weekly:
   strip: {x: 0.5, y: 0.54}  # 머리 띠 — 기본 표지에서 주인공이 보이는 자리
 
 monthly:
-  enabled: false
+  enabled: true
   highlights: 5
   topics: 3
   stages: 4
@@ -195,7 +206,24 @@ monthly:
   diagrams: 2
   notes: 2
   proposals: 3
-  palette: teal
+  week_lines: 3             # 흐름표 한 주의 줄. 5주인 달에 두 줄짜리 소식이 셋씩이면 넘친다 — 뒤의 줄을 내리고 알린다
+  week_lines_least: 2       # 그 주의 소식이 있으면 이만큼은 싣는다
+  strong_lines: 2           # 흐름표에서 굵게 찍는 줄 — 온 달에
+  title_chars: 24           # 핵심의 제목 — 한 줄에 드는 길이
+  highlight_chars: 68       # 핵심의 본문 — 두 줄. 이 길이라야 다섯이 한 쪽에 든다
+  news_chars: 80            # 분야별 소식의 본문 — 두 줄
+  basis_chars: 80           # 과제 제안의 근거 — 두 줄. 이 길이라야 셋이 한 쪽에 든다
+  sources: 20               # 한 호의 출처. 고른 소식이 더 많으면 쓰기 전에 추린다(주·분야마다 하나는 남긴다)
+  summarize: 12             # 새로 찾는 주마다 요약하는 건수 — 비용의 큰 몫이다. 0 이면 find.summarize
+  # 나라의 계획·법 — 새로 찾은 주의 핵심 소식과 이달의 핵심을 고를 때 큰 소식으로 본다
+  big_words: [기본계획, 종합계획, 구축계획, 종합대책, 시행계획, 특별법, 제정안, 개정안]
+  copied_ratio: 0.9         # 저장된 요약의 문장과 이만큼 같으면 "그대로 붙인 글" 이라고 알린다(막지 않는다)
+  news_per_field: 2
+  deep_items: 8             # 심층 주제를 쓸 때 보이는 소식과, 소식 하나의 글자 수 (늘리면 비용도 는다)
+  deep_chars: 5000
+  # 자료에 이런 말이 있는데 한계를 쓰지 않았으면 한 번 더 부탁한다
+  limit_words: [한계, 다만, 그러나, 반면, 떨어졌, 낮아졌, 어렵다, 과제로 남, however, limitation, limited to,
+    drawback, worse, did not]
   default_image: periodicals/depot3d.jpg
   strip: {x: 0.5, y: 0.82}
 

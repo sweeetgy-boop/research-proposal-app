@@ -87,12 +87,14 @@ async def fixed(c, h, kind="weekly") -> dict:
     return ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
 
 
-async def test_it_is_merged_switched_off(tmp_path):
+async def test_nothing_runs_or_mails_by_itself(tmp_path):
+    """보고서는 켜도 예약 실행은 소유자가 따로 켤 때까지 꺼 둔다."""
     cfg = feature_config(make_settings(tmp_path), "periodicals", PeriodicalSettings)
-    assert not cfg.enabled and not cfg.monthly.enabled
     assert not cfg.schedule.weekly.enabled and not cfg.schedule.monthly.enabled
-    (tmp_path / "off").mkdir()
-    async with client_for(make_app(tmp_path / "off")) as c:
+
+
+async def test_switched_off_the_pages_are_gone(tmp_path):
+    async with client_for(make_app(tmp_path, turn_off=("periodicals",))) as c:
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is False
         assert (await c.get(BASE, headers=await staff(c))).status_code == 404
 
@@ -163,6 +165,10 @@ def body_for(tail: str) -> dict:
         "/items/n1": {"title": "새 제목"},
         "/picks": {"picks": []},
         "/weeks": {"weeks": []},
+        "/as-of": {"on": True},
+        "/weeks/kept": {"issues": ["weekly-20261207"]},
+        "/lowered": {"piece": "l1"},
+        "/names": {"key": "a" * 16, "checked": True},
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
@@ -178,7 +184,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 22
+        assert len(found) == 26
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -369,6 +375,34 @@ async def test_admin_token_only_looks(app):
         assert ok(await admin.get(url, headers=AUTH))["version"] == one["version"]
 
 
+async def test_a_doubtful_name_stops_the_fixing_on_the_server(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        url = f"{BASE}/{one['id']}"
+        page = one["content"]
+        page["highlights"][0]["body"][0]["text"] += " 우정호 대표 이야기다."
+        body = {"base_version": one["version"], "content": page}
+        got = ok(await c.put(f"{url}/content", headers=h, json=body))
+        (told,) = [p for p in got["problems"] if p["code"] == "name"]
+        assert told["label"] == "2쪽 한눈에 1번째 소식"
+        (seen,) = told["names"]
+        assert seen["word"] == "우정호" and seen["near"].endswith("우정호 대표 이야기다.")
+        # 화면을 거치지 않고 확정을 불러도 막힌다
+        at = {"base_version": got["version"]}
+        no = ok(await c.post(f"{url}/fix", headers=h, json=at), 409)
+        assert no["code"] == "cannot_fix" and [p["code"] for p in no["problems"]] == ["name"]
+        body = at | {"key": "0" * 16, "checked": True}
+        bad = ok(await c.put(f"{url}/names", headers=h, json=body), 422)
+        assert bad["code"] == "unknown_item"
+        body = at | {"key": seen["key"], "checked": True}
+        got = ok(await c.put(f"{url}/names", headers=h, json=body))
+        assert got["problems"] == [] and "staff:" not in str(got)
+        assert [(n["word"], n["label"]) for n in got["not_names"]] == [("우정호", told["label"])]
+        at = {"base_version": got["version"]}
+        assert ok(await c.post(f"{url}/fix", headers=h, json=at))["status"] == "fixed"
+
+
 async def test_one_broken_edition_does_not_hide_the_others(app):
     from rra.application.ports.periodical_store import PeriodicalUnreadable
 
@@ -415,16 +449,28 @@ def test_running_issues_are_counted_before_a_deploy(tmp_path):
     folder = tmp_path / "config"
     folder.mkdir()
     text = (CONFIG / "periodicals.yaml").read_text(encoding="utf-8")
-    on = re.sub(r"(?m)^enabled: false", "enabled: true", text)
-    assert on != text
+    on = re.sub(r"(?m)^enabled: \w+", "enabled: true", text)
+    off = re.sub(r"(?m)^enabled: \w+", "enabled: false", text)
+    assert on != off
     (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     settings = Settings(_env_file=None, data_dir=tmp_path / "data", config_dir=folder)
     assert active_periodical_jobs(settings) == 0  # 폴더가 아직 없다
     store = FilePeriodicalStore(tmp_path / "data" / "periodicals")
     claim = store.claim(store.create(issue())[0].id)
     assert active_periodical_jobs(settings) == 1
-    (folder / "periodicals.yaml").write_text(text, encoding="utf-8")
+    (folder / "periodicals.yaml").write_text(off, encoding="utf-8")
     assert active_periodical_jobs(settings) == 0  # 기능이 꺼졌다
     (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     claim.release()
     assert active_periodical_jobs(settings) == 0
+
+
+async def test_a_month_tells_fixed_weeks_from_open_drafts(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        starts = [w["start"] for w in (await opened(c, h, "monthly"))["weeks"]]
+        ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": starts[1]}), 201)
+        again = await c.post(BASE, headers=h, json={"kind": "monthly", "day": starts[1]})
+        weeks = ok(again)["weeks"]
+        assert [w["state"] for w in weeks[:3]] == ["none", "draft", "none"]
+        assert not any(w["issue"] or w["edition"] for w in weeks)

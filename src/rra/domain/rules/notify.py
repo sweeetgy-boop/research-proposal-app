@@ -183,6 +183,7 @@ def user_mail(app_url: str = "") -> tuple[str, str]:
 LETTER_TEXT: dict[str, str] = {
     "periodical_ready": "정기 보고서 초안이 준비됐습니다.",
     "periodical_nothing": "정기 보고서 초안을 만들지 않았습니다. 쓸 수 있는 자료가 없습니다.",
+    "periodical_no_weeklies": "확정된 주간호가 없어 월간 보고서의 글을 쓰지 않았습니다.",
     "periodical_unfinished": "정기 보고서 초안을 끝내지 못했습니다. 화면에서 확인해 주십시오.",
 }
 

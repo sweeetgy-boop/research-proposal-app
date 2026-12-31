@@ -6,7 +6,8 @@
 - 호수는 보관함이 매긴다 — 두 프로세스가 함께 확정해도 겹치지 않는다. 한 번 매긴 호수는 그 호의
   것이다.
 - 깨진 호는 `PeriodicalUnreadable`. 더 새 모양의 호(`format` 이 `FORMAT` 보다 큰 것)는 아는 칸만
-  읽고, 저장하면 `PeriodicalReadOnly`. 어느 쪽도 덮어쓰지 않는다.
+  읽고, 저장하거나 호수를 매기거나 그림을 넣으면 `PeriodicalReadOnly`. 어느 쪽도 덮어쓰지
+  않는다.
 - 예외의 글에 이름·경로를 넣지 않는다.
 """
 
@@ -32,6 +33,9 @@ class PeriodicalUnreadable(Exception):
 
 class PeriodicalReadOnly(Exception):
     """더 새 버전의 앱이 저장한 호 — 고칠 수 없다."""
+
+    def __init__(self) -> None:
+        super().__init__("더 새 버전의 앱이 저장한 호라 고칠 수 없습니다.")
 
 
 @runtime_checkable

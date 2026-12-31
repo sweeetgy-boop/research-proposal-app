@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import date
 
@@ -15,6 +16,7 @@ from rra.adapters.fake.periodicals import (
     FakePeriodicalSource,
     FakePeriodicalWriter,
 )
+from rra.adapters.periodicals.file_store import FilePeriodicalStore
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
 from rra.application.ports.periodical_cover import CoverPainterPort, PainterFailed
 from rra.application.ports.periodical_print import (
@@ -23,7 +25,7 @@ from rra.application.ports.periodical_print import (
     PeriodicalPrinterPort,
 )
 from rra.application.ports.periodical_source import PeriodicalSourcePort
-from rra.application.ports.periodical_store import PeriodicalConflict
+from rra.application.ports.periodical_store import PeriodicalConflict, PeriodicalReadOnly
 from rra.application.ports.periodical_writer import PeriodicalWriterPort, Spending, WriterFailed
 from rra.application.services.periodical_desk import (
     CannotFix,
@@ -32,7 +34,7 @@ from rra.application.services.periodical_desk import (
     PeriodicalRejected,
     Step,
 )
-from rra.domain.models.periodical import Overflow, PeriodicalJob, SourceFailure
+from rra.domain.models.periodical import FORMAT, Overflow, PeriodicalJob, SourceFailure
 from rra.domain.models.periodical_content import Sentence
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_items import Entry
@@ -98,7 +100,7 @@ async def test_a_month_gathers_its_fixed_weeks():
     done = await d.fix(OWNER, month.id, base_version=month.version)
     assert (done.id, done.number) == ("monthly-202701", 1)
     assert [m.issue for m in done.made_from] == [week.id]
-    assert len(done.content.flow.weeks) == 4 and done.content.flow.weeks[0].issue == "제1호"
+    assert [w.issue for w in done.content.flow.weeks] == ["", "제1호", "", "", ""]
 
 
 def test_a_month_waits_until_missing_weeks_are_decided():
@@ -210,7 +212,7 @@ async def test_a_name_in_a_text_or_a_title_blocks_publishing():
     now = d.get(i.id)
     with pytest.raises(CannotFix) as told:
         await d.fix(OWNER, i.id, base_version=now.version)
-    assert "person" in {p.code for p in told.value.problems}
+    assert "name" in {p.code for p in told.value.problems}
 
     d = desk()
     i = await ready(d)
@@ -223,6 +225,41 @@ async def test_a_name_in_a_text_or_a_title_blocks_publishing():
     title = "가상공사, 새 노선 발표"
     i = d.retitle(OWNER, i.id, item.id, title, base_version=i.version)
     assert (await d.fix(OWNER, i.id, base_version=i.version)).number == 1
+
+
+@pytest.mark.parametrize("fix", [False, True])
+async def test_an_issue_of_a_newer_app_is_shown_and_nothing_is_written(tmp_path, fix):
+    """되돌린 뒤 — 진행 기록과 호수 장부까지, 거절하기 전에 쓰는 파일이 없어야 한다."""
+    d = desk(store=FilePeriodicalStore(tmp_path / "p"))
+    i = await ready(d)
+    if fix:
+        i = await d.fix(OWNER, i.id, base_version=i.version)
+    folder = tmp_path / "p" / i.id
+    stuck = d.store.job(i.id).model_copy(update={"status": "running"})
+    d.store.save_job(i.id, stuck)
+    data = json.loads((folder / "issue.json").read_text()) | {"format": FORMAT + 1}
+    (folder / "issue.json").write_text(json.dumps(data))
+
+    def files():
+        return {f: f.read_bytes() for f in (tmp_path / "p").rglob("*") if f.suffix != ".lock"
+                and f.is_file()}  # fmt: skip
+
+    before = files()
+    assert d.get(i.id).content and d.progress(i.id).status == "interrupted"
+    for step in ("find", "write", "topics", "pictures"):
+        with pytest.raises(PeriodicalReadOnly):
+            d.start(OWNER, i.id, Step(step, replace=True))
+    with pytest.raises(PeriodicalReadOnly):
+        await d.fix(OWNER, i.id, base_version=i.version)
+    with pytest.raises(PeriodicalReadOnly):
+        d.reopen(OWNER, i.id, base_version=i.version)
+    with pytest.raises(PeriodicalReadOnly):
+        d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(title="새 제목"))
+    with pytest.raises(PeriodicalReadOnly):
+        d.store.reserve_number(i.id, "weekly")
+    with pytest.raises(PeriodicalReadOnly):
+        d.store.put_image(i.id, JPEG)
+    assert files() == before
 
 
 # ── 표지 ─────────────────────────────────────────────────
@@ -508,7 +545,8 @@ async def test_a_failure_in_between_does_not_make_a_seventh_picture():
     assert flow.cost(now) == (pytest.approx(0.35), 0)
 
 
-async def test_only_scenes_that_may_be_drawn_reach_the_painter():
+@pytest.mark.parametrize("kind", ["weekly", "monthly"])
+async def test_only_scenes_that_may_be_drawn_reach_the_painter(kind):
     class Keeps(FakeCoverPainter):
         briefs = []
 
@@ -517,8 +555,9 @@ async def test_only_scenes_that_may_be_drawn_reach_the_painter():
             return await super().paint(brief)
 
     d = desk(painter=Keeps(JPEG))
+    whole = await ready(d, kind)
     for scenes in (["a worker at a pier", "a model of one pier"], ["a crash", "사람 얼굴"], []):
-        i = await with_topic(d)
+        i = d.get(whole.id)
         topics = [t.model_copy(update={"scenes": scenes}) for t in i.cover.topics]
         cover = i.cover.model_copy(update={"topics": topics, "drawn": 0})
         d._save(i, OWNER, cover=cover)
@@ -558,7 +597,7 @@ async def test_a_nearly_empty_page_does_not_replace_the_old_one(gone):
     before = d.get(i.id).content
     Thin.thin = True
     job = await d.do(OWNER, i.id, Step("write", replace=True))
-    assert job.status == "failed" and "앞의 글은 그대로" in job.message
+    assert job.status == "failed" and "저장된 글은 그대로" in job.message
     assert d.get(i.id).content == before
 
 

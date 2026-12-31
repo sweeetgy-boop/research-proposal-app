@@ -8,12 +8,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Protocol, runtime_checkable
 
 from rra.domain.models.periodical import CoverTopic, FoundItem, MonthPlan, NewsItem, Period
-from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_content import Content, MonthlyContent
 from rra.domain.models.periodical_settings import Palette
 
 
@@ -34,8 +35,12 @@ class Spending:
     unpriced: int = 0  # 단가를 몰라 넣지 못한 호출
     estimated: int = 0  # 단가나 사용량을 몰라 넉넉히 어림해 넣은 호출
 
+    @property
+    def reached(self) -> bool:
+        return self.limit_usd is not None and self.spent_usd >= self.limit_usd
+
     def check(self) -> None:
-        if self.limit_usd is not None and self.spent_usd >= self.limit_usd:
+        if self.reached:
             raise CostCapReached("이번 작업의 AI 비용 상한에 닿아 멈췄습니다.")
 
     def add(self, usd: float | None) -> None:
@@ -59,6 +64,11 @@ class WriteRequest:
     texts: Mapping[str, str] = field(default_factory=dict, repr=False)  # 소식 id → 다시 읽은 글
     lead: str = ""  # 핵심 기사로 고른 소식. 비면 고른다
     plan: MonthPlan | None = None  # 월간 — 고른 핵심과 심층 주제
+    parts: Sequence[str] = ()  # 월간 — 이 묶음(`rules/periodical_month_parts`)만. 비면 모두
+    have: MonthlyContent | None = None  # 월간 — 이어 쓸 때 이미 있는 글. 고치지 않는다
+    written_on: date | None = None  # 쓰는 날 — 이 날 뒤의 일은 아직 일어나지 않았다
+    # 일부를 쓰지 못했을 때 화면에 보일 말 — 쓴 데까지는 돌려준다
+    tell: Callable[[str], None] = field(default=lambda _said: None, repr=False)
 
 
 @runtime_checkable

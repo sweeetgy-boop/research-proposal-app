@@ -8,11 +8,11 @@ import { clearSession, setSession } from "@/auth/session";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { Act } from "./Act";
-import { SAVE_MS, type About, type Content, type LaneResult } from "./api";
+import { SAVE_MS, type About, type Content, type LaneResult, type Week } from "./api";
 import IssueList from "./IssueList";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
-import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, withText } from "./model";
+import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, weekLine, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
 
@@ -181,6 +181,13 @@ describe("낱말", () => {
     expect(laneLine(lane({}))).toBe("0건");
     expect(laneLine(lane({ failed }))).toBe("확인하지 못함");
     expect(laneLine(lane({ asked: ["a", "b"], failed }))).toBe("0건 — 확인하지 못한 자료원이 있음");
+  });
+  it("주마다 주간호가 지금 어떤지 말한다", () => {
+    const of = (more: object) => weekLine({ start: "2027-01-04", end: "2027-01-10", label: "", issue: "", number: null, edition: null, choice: "", ...more } as Week);
+    expect(of({ state: "fixed", number: 3, edition: 1 })).toBe("주간 제3호를 씁니다");
+    expect(of({ state: "fixed", number: 3, edition: 2 })).toBe("주간 제3호(2판)를 씁니다");
+    expect(of({ state: "draft" })).toBe("주간호를 아직 확정하지 않았습니다");
+    expect(of({ state: "none" })).toBe("주간호가 없습니다");
   });
   it("표지 제목의 상한은 종류에 맞는 것을 쓰고, 따로 없으면 함께 쓴다", () => {
     const of = (limits: object) => ({ limits }) as unknown as About;
@@ -361,8 +368,11 @@ describe("만드는 화면", () => {
     cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
+    to_write: [] as string[],
+    lowered: [] as object[],
     problems: [] as object[],
     compare: { enabled: false, needed: 0, rows: [] as object[] },
+    not_names: [],
     advice: [],
     job: null,
   };
@@ -385,6 +395,64 @@ describe("만드는 화면", () => {
   beforeEach(() => setSession("t", "staff", "직원", "aa"));
   afterEach(() => dropKept(row.id));
 
+  it("월간 — 아직 확정되지 않은 주를 보이고, 고르기 전에는 다시 찾지 않는다", async () => {
+    const week = { end: "2027-01-10", issue: "", number: null, edition: null, choice: "" };
+    const weeks = [
+      { ...week, start: "2027-01-04", label: "2027년 1월 1주", issue: "weekly-20270104", number: 3, edition: 1, state: "fixed" },
+      { ...week, start: "2027-01-11", label: "2027년 1월 2주", state: "draft" },
+      { ...week, start: "2027-01-18", label: "2027년 1월 3주", state: "none", choice: "skip" },
+    ];
+    const monthly = { ...making, kind: "monthly", content: null, weeks, made_from: [{ issue: "weekly-20270104", number: 3, edition: 1, kept: false, changed: "다시 고치는 중입니다" }], steps: steps.map((s) => (s.key === "find" ? { ...s, state: "now" } : s)) };
+    await open({ [url]: monthly });
+    await go(/자료 찾기/);
+    const rows = within(screen.getByRole("list", { name: "이 달의 주" })).getAllByRole("listitem");
+    expect(rows[0]!).toHaveTextContent("주간 제3호를 씁니다");
+    expect(rows[1]!).toHaveTextContent("주간호를 아직 확정하지 않았습니다");
+    expect(rows[1]!).toHaveTextContent("아직 확정되지 않은 주");
+    expect(rows[2]!).toHaveTextContent("주간호가 없습니다");
+    expect(rows[2]!).not.toHaveTextContent("아직 확정되지 않은 주");
+    expect(within(rows[2]!).getByRole("radio", { name: "빼고 진행" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "다시 찾기" })).toBeDisabled();
+    expect(screen.getByText("빠진 주를 먼저 정해 주십시오.")).toBeInTheDocument();
+    // 모은 뒤에 바뀐 주간호 — 어느 판을 썼는지와 함께, 그대로 둘지 묻는다
+    const changed = within(screen.getByRole("list", { name: "바뀐 주간호" })).getByRole("listitem");
+    expect(changed).toHaveTextContent("2027년 1월 1주 — 1판으로 모음. 다시 고치는 중입니다.");
+  });
+
+  const monthly = {
+    ...making,
+    kind: "monthly",
+    content: {
+      kind: "monthly",
+      accent: "",
+      highlights: [],
+      flow: { lead: [], weeks: [] },
+      deep: { field: "", about: "", title: sentence("지어낸 주제"), body: [sentence("지어낸 글이다.")], stages: [], diagrams: [], dark: { id: "dark", title: sentence(""), body: [], limit: false }, notes: [] },
+      news: [],
+      insights: [sentence("지어낸 시사점이다.")],
+      insights_checked: false,
+      proposals: [1, 2, 3].map((n) => ({ id: `p${n}`, title: `과제 ${n}`, basis: [], work: "", use: "", ai_proposal: true, checked: true })),
+    },
+    slots: { "deep.title": "심층 주제 제목", insights: "시사점" },
+  };
+  it("월간 — 모자란 묶음만 이어 쓰는 단추가 먼저이고, 모두 다시 쓰기는 따로다", async () => {
+    const calls = await open({ [url]: { ...monthly, plan: { highlights: [{ id: "h1", title: "지어낸 핵심", reason: "", items: ["n1"] }], topics: [{ id: "d1", title: "지어낸 주제", reason: "", items: ["n1"] }], picks: ["h1"], topic: "d1" }, to_write: ["분야별 소식", "시사점과 과제 제안"] }, [`POST ${url}/ai/write`]: { status: "running" } });
+    await go(/소식 고르기/);
+    expect(screen.getAllByText(/새로 쓸 묶음:/)[0]!).toHaveTextContent("분야별 소식, 시사점과 과제 제안");
+    expect(screen.getAllByRole("button", { name: "모두 다시 쓰기" })[0]!).toBeEnabled();
+    await userEvent.click(screen.getAllByRole("button", { name: "모자란 묶음만 이어 쓰기" })[0]!);
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/ai/write"))?.init?.body ?? "{}"))).toMatchObject({ fill: true, replace: false }));
+  });
+  it("월간 — 시사점도 확인하고, 내린 글을 되찾고, 과제 제안은 상한까지만 더한다", async () => {
+    const lowered = [{ id: "l1", label: "시사점", text: "내려간 지어낸 글이다." }];
+    const calls = await open({ [url]: { ...monthly, lowered }, [`PUT ${url}/lowered`]: { ...monthly, version: 4 } }, { month_proposals: 3 });
+    await go(/고치기/);
+    expect(screen.getByRole("button", { name: "과제 제안 더하기", hidden: true })).toBeDisabled();
+    expect(screen.getByText("과제 제안은 3건까지 싣습니다.")).toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox", { name: "읽고 확인했습니다", hidden: true })[0]!).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: /^다시 넣기 — 시사점/ }));
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/lowered"))?.init?.body ?? "{}"))).toEqual({ base_version: 3, piece: "l1" }));
+  });
   const compared = (state: string, more: object = {}) => ({
     key: "a".repeat(16),
     slot: "lead.title",
@@ -405,6 +473,27 @@ describe("만드는 화면", () => {
       { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [], facts: [] },
     ],
     compare: { enabled: true, needed, rows },
+  });
+  it("이름으로 보이는 말이 어느 칸의 어떤 말인지 보이고, 확인할 때까지 확정하지 못한다", async () => {
+    const seen = { key: "d".repeat(16), word: "가상말", near: "지역 가상말 대표가 모였다" };
+    const problem = { code: "name", text: "사람 이름으로 보이는 말이 있습니다: 가상말", slot: "lead.body", label: "3쪽 핵심 기사 글", quote: "긴 글", key: "", names: [seen] };
+    const calls = await open({
+      [url]: { ...making, problems: [problem] },
+      [`${url}/names`]: (init?: RequestInit) => {
+        const { checked } = JSON.parse(String(init?.body));
+        return { ...making, problems: checked ? [] : [problem], not_names: checked ? [{ ...seen, label: problem.label }] : [], version: checked ? 4 : 5 };
+      },
+    });
+    await go(/확정하고 발행/);
+    const list = screen.getByRole("list", { name: "확정을 막는 것" });
+    expect(list).toHaveTextContent("3쪽 핵심 기사 글 —");
+    expect(list).toHaveTextContent("지역 가상말 대표가 모였다");
+    expect(fixButton()).toHaveAccessibleDescription("위의 것을 모두 고치면 누를 수 있습니다.");
+    await userEvent.click(within(list).getByRole("button", { name: "‘가상말’ 사람 이름이 아님 — 3쪽 핵심 기사 글" }));
+    await userEvent.click(await screen.findByRole("button", { name: "3쪽 핵심 기사 글 ‘가상말’ 되돌리기" }));
+    await screen.findByRole("button", { name: /사람 이름이 아님/ });
+    const sent = calls.filter((c) => c.url.endsWith("/names")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent.map((b) => [b.key, b.checked])).toEqual([[seen.key, true], [seen.key, false]]);
   });
   it("견주기가 꺼져 있으면 아무것도 보이지 않는다", async () => {
     await open();

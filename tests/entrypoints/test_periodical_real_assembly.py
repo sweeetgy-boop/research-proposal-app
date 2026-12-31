@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import re
 import socket
+from datetime import date
 
 import pytest
 from pydantic import SecretStr
 
 from rra import composition
 from rra.application.usecases.compare_sentences import CompareSentences
+from rra.application.usecases.write_monthly import WriteMonthly
+from rra.domain.rules import periodical_compare as rules
 from tests.entrypoints.test_api import AUTH
 from tests.entrypoints.test_projects_api import client_for, make_settings
 from tests.fakes import FakeEmbedding
@@ -44,12 +47,19 @@ def real(tmp_path):
     )
 
 
-async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_off):
+async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_off, monkeypatch):
+    # 임베딩 모델은 CI 에 없다 — 이 시험이 보려는 것이 아니다
+    monkeypatch.setattr(composition, "build_embedding", lambda *a, **k: FakeEmbedding())
     settings = real(tmp_path)
     app = composition.build_api(settings)
     services = app.state.api_context.services
     comparer = services["periodicals"]._comparer
     assert isinstance(comparer._compare, CompareSentences) and comparer._rewriter is not None
+    assert comparer._compare._read is rules.read  # 주간도 월간도 이 견주기 하나를 지난다
+    desk = services["periodicals"]
+    assert isinstance(desk._writer, WriteMonthly) and desk.settings.monthly.enabled
+    month, _ = desk.open("staff:0000test0000", "monthly", date(2026, 11, 5))
+    assert month.kind == "monthly" and len(desk.week_choices(month)) == 6
     assert services["editor"].rewriter is not None
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]
@@ -57,8 +67,9 @@ async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_of
     assert cut_off == []
 
 
-async def test_the_schedule_command_gets_the_same_comparing_ai(tmp_path, cut_off):
+async def test_the_schedule_command_gets_the_same_comparing_ai(tmp_path, cut_off, monkeypatch):
     """예약 명령은 앱을 거치지 않고 따로 조립한다 — 부품이 모자라면 새벽에야 드러난다."""
+    monkeypatch.setattr(composition, "build_embedding", lambda *a, **k: FakeEmbedding())
     settings = real(tmp_path)
     path = tmp_path / "config" / "periodicals.yaml"
     text, n = re.subn(
@@ -67,6 +78,7 @@ async def test_the_schedule_command_gets_the_same_comparing_ai(tmp_path, cut_off
     assert n == 2
     path.write_text(text, encoding="utf-8")
     drafts = composition.build_scheduled_drafts(settings)
+    assert isinstance(drafts.desk._writer, WriteMonthly)
     comparer = drafts.desk._comparer
     assert isinstance(comparer._compare, CompareSentences) and comparer._rewriter is not None
     assert drafts.desk.sources and drafts.desk._painter is not None

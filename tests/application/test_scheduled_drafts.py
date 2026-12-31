@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalSchedule
 from rra.application.ports.periodical_store import PeriodicalUnreadable
 from rra.application.ports.server_work import ServerWorkPort
-from rra.application.services.periodical_desk import Step
+from rra.application.services.periodical_desk import PeriodicalRejected, Step
 from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduleBusy, ScheduledDrafts
 from rra.domain.models.notification import Delivery
-from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind
+from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind, WeekChoice
+from rra.domain.models.periodical_content import DeepArticle, MonthFlow
 from rra.domain.models.periodical_settings import ScheduleSettings, ScheduleSlot
 from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules.periodical_flow import SCHEDULE_OWNER
 from rra.domain.rules.periodical_schedule import KST
 from tests.periodicals import (
@@ -228,7 +232,7 @@ async def test_receivers_that_cannot_be_read_stop_neither_turn(why):
     drafts = made(cfg(monthly=True), now=WEDNESDAY, **more)
     if why == "registered":
         drafts.book.watch("staff-a", True)
-    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+    assert results(await drafts.run()) == [(W, "made"), (M, "no_weeklies")]
     assert [n.audience for n in drafts.notifier.sent] == ["admin", "admin"]
     assert all("읽지 못해 관리자에게" in n.title for n in drafts.notifier.sent)
     assert all(t.told for t in drafts.book.tries())
@@ -240,13 +244,13 @@ async def test_a_notice_that_breaks_does_not_stop_the_next_turn():
             raise RuntimeError
 
     drafts = made(cfg(monthly=True), now=WEDNESDAY, notifier=Broken())
-    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+    assert results(await drafts.run()) == [(W, "made"), (M, "no_weeklies")]
     assert not any(t.told for t in drafts.book.tries())
 
 
 async def test_a_result_that_cannot_be_written_does_not_stop_the_next_turn():
     drafts = made(cfg(monthly=True), now=WEDNESDAY, book=BrokenBook("finish"))
-    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+    assert results(await drafts.run()) == [(W, "made"), (M, "no_weeklies")]
 
 
 @pytest.mark.parametrize("part", ["tries", "hold", "begin"])
@@ -449,7 +453,7 @@ async def test_does_not_wait_when_there_is_nothing_to_do():
 
 
 # ── 월간 ───────────────────────────────────────────────
-async def monthly(weeks=(5, 12, 19)):
+async def monthly(weeks=(1, 5, 12, 19)):
     d = desk(settings=cfg(weekly=False, monthly=True), sources=quiet_sources())
     for day in weeks:
         i = await ready(d, day=WEDNESDAY.date().replace(month=1, day=day))
@@ -457,55 +461,125 @@ async def monthly(weeks=(5, 12, 19)):
     return made(desk=d, now=WEDNESDAY)
 
 
-async def test_a_monthly_uses_fixed_weeklies_and_finds_the_missing_week():
+class Counting(FakePeriodicalSource):
+    def __init__(self):
+        self.weeks = []
+
+    async def find(self, lane, period, fields):
+        self.weeks.append(period.start.day)
+        return await super().find(lane, period, fields)
+
+
+async def test_a_monthly_uses_only_fixed_weeklies_and_leaves_the_open_week_to_a_person():
     drafts = await monthly()
-    asked = []
-    find = FakePeriodicalSource.find
-
-    async def seen(lane, period, fields):
-        asked.append(period.start.day)
-        return await find(source, lane, period, fields)
-
-    source = drafts.desk.sources["fake"]
-    source.find = seen
+    drafts.desk.sources["fake"] = source = Counting()
     assert results(await drafts.run()) == [(M, "made")]
-    assert set(asked) == {25}  # 확정한 주간호가 있는 주는 다시 찾지 않는다
-    issue = drafts.desk.get(M)
-    assert len(issue.made_from) == 3 and issue.plan.picks and issue.plan.topic
-    assert any(i.published.value.day >= 25 for i in issue.items)
-    said = "4주는 확정한 주간호가 없어 자료를 새로 찾았습니다."
-    assert said in flow.advice(issue, drafts.desk.settings)
+    assert source.weeks == [] and drafts.slept == []  # 아무 주도 새로 찾지 않는다
+    d, issue = drafts.desk, drafts.desk.get(M)
+    assert len(issue.made_from) == 4 and issue.content and issue.plan.topic
+    assert not any(i.published.value.day >= 26 for i in issue.items)
+    assert [(w.start.day, w.choice, w.looked) for w in issue.weeks] == [(25, "", False)]
+    # 초안에 보이고, 정하기 전에는 확정되지 않는다
+    sheet = layout.sheet(issue, d.settings)
+    assert sheet.empty_line(date(2027, 1, 25)) == "아직 확정되지 않은 주"
+    assert "아직 확정되지 않은 주: 5주." in sheet.notes
+    assert flow.steps(issue)[1].state == "now"
+    [told] = [p for p in flow.fix_problems(issue, d.settings) if p.code == "weeks"]
+    assert "5주" in told.text
+    # 버튼은 고르기 전에 찾지 않는다. 새로 찾기로 한 뒤에는 그 주만 찾는다
+    with pytest.raises(PeriodicalRejected):
+        await d.do(OWNER, M, Step("find"))
+    week = [WeekChoice(start=date(2027, 1, 25), choice="find", looked=True)]
+    issue = d.choose_weeks(OWNER, M, base_version=issue.version, weeks=week)
+    assert month.waiting(issue)  # 고르기만 하고 아직 찾지 않았다
+    before = issue.content
+    assert (await d.do(OWNER, M, Step("find"))).status == "done"
+    issue = d.get(M)
+    assert set(source.weeks) == {25} and not month.waiting(issue) and issue.content == before
+    said = "5주는 확정한 주간호가 없어 자료를 새로 찾았습니다."
+    assert said in flow.advice(issue, d.settings)
 
 
-async def test_a_month_without_any_fixed_weekly_finds_every_week():
+async def test_going_on_after_leaving_the_week_out_keeps_what_a_person_wrote():
+    drafts = await monthly()
+    await drafts.run()
+    d, issue = drafts.desk, drafts.desk.get(M)
+    body = issue.content.model_copy(deep=True)
+    title = body.highlights[0].title
+    title.text = "담당자가 고친 가상의 제목"
+    issue = d.edit(OWNER, M, base_version=issue.version, content=body)
+    week = [WeekChoice(start=date(2027, 1, 25), choice="skip")]
+    issue = d.choose_weeks(OWNER, M, base_version=issue.version, weeks=week)
+    assert not month.waiting(issue)
+    assert not any(p.code == "weeks" for p in flow.fix_problems(issue, d.settings))
+    await d.do(OWNER, M, Step("find"))
+    with pytest.raises(PeriodicalRejected) as e:
+        await d.do(OWNER, M, Step("write"))
+    assert e.value.code == "hand_written"
+    assert d.get(M).content.highlights[0].title.text == title.text
+
+
+async def test_a_month_without_any_fixed_weekly_is_opened_but_not_written():
     drafts = await monthly(weeks=())
-    assert results(await drafts.run()) == [(M, "made")]
-    issue = drafts.desk.get(M)
-    assert issue.made_from == []
-    assert len({(i.published.value.day - 4) // 7 for i in issue.items}) == 4
-    assert flow.advice(issue, drafts.desk.settings)[0].startswith("1주·2주·3주·4주는")
+    drafts.desk.sources["fake"] = source = Counting()
+    [found] = await drafts.run()
+    assert (found.result, found.cost_usd, source.weeks) == ("no_weeklies", 0, [])
+    issue = drafts.desk.get(M)  # 호는 남는다 — 버튼으로 새로 찾아 만든다
+    assert issue.content is None and not issue.items and not issue.found_at
+    assert all(not w.choice for w in drafts.desk.week_choices(issue))
+    [note] = drafts.notifier.sent
+    assert note.letter == "periodical_no_weeklies" and note.link.endswith(M)
+    assert "확정된 주간호가 없어" in note.title
+    assert await drafts.run() == [] and drafts.desk.get(M) == issue
 
 
 async def test_a_month_of_fixed_weeklies_only_asks_nothing_and_says_nothing():
-    drafts = await monthly(weeks=(5, 12, 19, 26))
+    drafts = await monthly(weeks=(1, 5, 12, 19, 26))
     drafts.desk.sources = {"fake_down": FakeDownSource()}
     assert results(await drafts.run()) == [(M, "made")] and drafts.slept == []
-    assert not any("새로 찾" in a for a in flow.advice(drafts.desk.get(M), drafts.desk.settings))
-
-
-async def test_a_missing_week_is_asked_again_when_the_network_is_late():
-    drafts = await monthly()
-    drafts.desk.sources = {"fake": SlowNetwork()}
-    assert results(await drafts.run()) == [(M, "made")] and drafts.slept == [300]
     issue = drafts.desk.get(M)
-    assert set(issue.picks) == {i.id for i in issue.items}
+    assert not month.waiting(issue) and flow.steps(issue)[1].state == "done"
+    assert not any("새로 찾" in a for a in flow.advice(issue, drafts.desk.settings))
 
 
-async def test_a_month_with_no_news_at_all_leaves_no_empty_issue():
-    drafts = await monthly(weeks=())
-    drafts.desk.sources = {"fake": Empty()}
-    assert results(await drafts.run()) == [(M, "no_items")]
-    assert drafts.desk.store.ids() == []
+class CapInTheMiddle(FakePeriodicalWriter):
+    """묶음 몇 개를 쓰고 비용 상한에 닿았다."""
+
+    def __init__(self, **blank):
+        self.blank = blank
+
+    async def write(self, request, *, spending):
+        got = await super().write(request, spending=spending)
+        if got.kind == "monthly":
+            spending.spent_usd = spending.limit_usd or 1
+            got = got.model_copy(update=self.blank)
+        return got
+
+
+NO_REST = {"deep": DeepArticle(), "flow": MonthFlow(), "insights": [], "proposals": []}
+
+
+async def test_the_parts_written_before_the_cost_cap_stay_and_the_empty_ones_are_named():
+    drafts = await monthly()
+    drafts.desk._writer = CapInTheMiddle(news=[], **NO_REST)
+    [found] = await drafts.run()
+    assert found.result == "cost_cap"
+    issue = drafts.desk.get(M)
+    assert issue.content.highlights and not issue.cover.topics
+    [note] = drafts.notifier.sent
+    [advice] = [a for a in flow.advice(issue, drafts.desk.settings) if "글이 없는 묶음" in a]
+    for name in parts.PARTS[1:]:
+        assert name in note.title and name in advice
+    assert parts.GLANCE not in note.title and "비용 상한" in note.title
+    assert note.letter == "periodical_unfinished"  # 메일에는 까닭도 묶음도 없다
+
+
+async def test_nothing_written_before_the_cost_cap_is_a_plain_stop():
+    drafts = await monthly()
+    drafts.desk._writer = CapInTheMiddle(news=[], highlights=[], **NO_REST)
+    assert results(await drafts.run()) == [(M, "cost_cap")]
+    assert drafts.desk.get(M).content is None
+    assert "글이 없는 묶음" not in drafts.notifier.sent[0].title
 
 
 # ── 화면 ───────────────────────────────────────────────

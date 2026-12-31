@@ -141,7 +141,7 @@ def test_no_answer_from_any_source_is_not_the_same_as_no_news():
     assert rules.nothing_found([]) == "no_items"
 
 
-def test_every_result_has_a_label_and_only_three_letters_go_out():
+def test_every_result_has_a_label_and_only_four_letters_go_out():
     from typing import get_args
 
     from rra.domain.models.periodical import TryResult
@@ -149,4 +149,4 @@ def test_every_result_has_a_label_and_only_three_letters_go_out():
     assert set(rules.RESULT_LABELS) == set(get_args(TryResult))
     told = {r: rules.letter(r) for r in get_args(TryResult)}
     assert {r for r, x in told.items() if x is None} == {"running", "existed", "taken"}
-    assert len({x for x in told.values() if x}) == 3
+    assert len({x for x in told.values() if x}) == 4

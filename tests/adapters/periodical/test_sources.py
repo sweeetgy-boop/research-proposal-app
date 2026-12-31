@@ -127,7 +127,7 @@ async def test_cap_is_told(name):
 
 @pytest.mark.parametrize("name", ["jp_mlit", "uk_raib", "uk_orr"])
 async def test_feed_that_does_not_reach_the_first_day(name):
-    month = Period(kind="monthly", start=date(2026, 9, 28), end=date(2026, 11, 1))
+    month = Period(kind="monthly", start=date(2026, 10, 1), end=date(2026, 10, 31))
     got = await find(name, period=month)
     assert got.capped == [name]
 

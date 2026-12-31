@@ -94,17 +94,18 @@ class DayLine(_Model):
     day: date | None = None  # 발행일. 달까지만 아는 자료는 비운다
     text: Sentence = Field(default_factory=Sentence)
     strong: bool = False  # 중요한 소식 — 굵게
+    happened: bool = False  # day 가 발행일이 아니라 자료에 적힌 그 일이 일어난 날이다
 
 
 class WeekRow(_Model):
-    start: date  # 그 주의 월요일
-    end: date
+    start: date  # 그 달에서 그 주의 첫날 — 월요일이거나 1일
+    end: date  # 일요일이거나 말일
     issue: str = Field(default="", max_length=40)  # 재료가 된 확정 주간호. 빠진 주는 빈칸
     lines: list[DayLine] = Field(default_factory=list, max_length=10)
 
 
 class MonthFlow(_Model):
-    """3쪽 한 달의 흐름 — 4주인 달과 5주인 달이 있다."""
+    """3쪽 한 달의 흐름 — 월~일로 자르면 4~6주다."""
 
     lead: list[Sentence] = Field(default_factory=list, max_length=5)
     weeks: list[WeekRow] = Field(default_factory=list, max_length=6)
@@ -138,6 +139,8 @@ class DeepArticle(_Model):
     """심층 주제 두 쪽 — 앞쪽은 글과 단계 상자, 뒤쪽은 도해와 짧은 글."""
 
     field: str = Field(default="", max_length=40)
+    # 이 글을 쓸 때 고른 심층 주제의 제목 — 서버가 적는다. 옛 글은 비어 있다
+    about: str = Field(default="", max_length=100)
     title: Sentence = Field(default_factory=Sentence)
     body: list[Sentence] = Field(default_factory=list, max_length=20)
     stages: list[Stage] = Field(default_factory=list, max_length=8)
@@ -167,8 +170,24 @@ class MonthlyContent(_Model):
     flow: MonthFlow = Field(default_factory=MonthFlow)
     deep: DeepArticle = Field(default_factory=DeepArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=200)
-    insights: list[Sentence] = Field(default_factory=list, max_length=20)
+    insights: list[Sentence] = Field(default_factory=list, max_length=20)  # 시사점 — AI 제안
+    insights_checked: bool = False  # 확인하는 주소로만 켜지고, 글이 바뀌면 풀린다
     proposals: list[ProjectProposal] = Field(default_factory=list, max_length=10)
 
 
 Content = Annotated[WeeklyContent | MonthlyContent, Field(discriminator="kind")]
+
+
+class Lowered(_Model):
+    """쪽에 맞추느라 앱이 내린 글 하나 — 담당자가 되찾을 수 있게 둔다. 아래에서 하나만 찬다."""
+
+    id: Annotated[str, Field(pattern=r"^l[1-9]\d{0,3}$")]
+    slot: str = Field(max_length=60)  # 있던 자리
+    at: int = Field(default=0, ge=0)  # 그 자리에서 몇째였는가
+    sentence: Sentence | None = None
+    line: DayLine | None = None
+    case: StageCase | None = None
+    row: NewsRow | None = None
+    note: NoteBlock | None = None
+    diagram: Diagram | None = None
+    proposal: ProjectProposal | None = None

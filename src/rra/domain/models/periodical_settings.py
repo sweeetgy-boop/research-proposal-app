@@ -155,6 +155,26 @@ class MonthlySettings(_KindSettings):
     diagrams: int = Field(default=2, ge=1, le=4)
     notes: int = Field(default=2, ge=0, le=6)
     proposals: int = Field(default=3, ge=1, le=10)
+    week_lines: int = Field(default=3, ge=1, le=10)  # 흐름표 한 주의 줄
+    week_lines_least: int = Field(default=2, ge=1, le=10)  # 소식이 있으면 한 주에 이만큼은
+    strong_lines: int = Field(default=2, ge=0, le=10)  # 흐름표에서 굵게 찍는 줄 — 온 달에
+    title_chars: int = Field(default=24, ge=10, le=60)  # 핵심의 제목 — 한 줄
+    highlight_chars: int = Field(default=68, ge=30, le=300)  # 핵심의 본문 — 두 줄
+    news_chars: int = Field(default=80, ge=30, le=300)  # 분야별 소식의 본문 — 두 줄
+    basis_chars: int = Field(default=80, ge=30, le=300)  # 과제 제안의 근거 — 두 줄
+    # 한 호의 출처 — 넘으면 글을 쓰기 전에 추린다. 마지막 쪽에 "읽기 전에" 와 함께 드는 수
+    sources: int = Field(default=20, ge=5, le=60)
+    # 나라의 계획·법 — 이 말이 든 소식을 큰 소식으로 본다
+    big_words: tuple[str, ...] = ()
+    # 새로 찾는 주마다 요약하는 건수. 0 이면 find.summarize
+    summarize: int = Field(default=0, ge=0, le=300)
+    # 저장된 요약의 문장과 이만큼 같으면 그대로 붙인 것으로 보고 알린다
+    copied_ratio: float = Field(default=0.9, ge=0.5, le=1)
+    news_per_field: int = Field(default=2, ge=1, le=10)  # 분야별 소식 — 분야마다
+    deep_items: int = Field(default=8, ge=1, le=40)  # 심층 주제를 쓸 때 보이는 소식
+    deep_chars: int = Field(default=5000, ge=500, le=40_000)  # 그때 소식 하나의 글
+    # 자료에 이런 말이 있으면 한계나 반대되는 결과를 한 번 더 부탁한다
+    limit_words: tuple[str, ...] = ()
 
 
 class EntrySettings(_Config):
@@ -237,13 +257,23 @@ class Wording(_Config):
     not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
     not_picked: str = "{period} 고른 소식 없음"
     empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
+    unlisted_week: str = "고른 소식 없음"  # 〃 소식은 있는데 싣지 않은 주
+    skipped_week: str = "이 주의 자료는 모으지 않음"  # 〃 확정한 주간호가 없어 빼기로 한 주
+    waiting_week: str = "아직 확정되지 않은 주"  # 〃 담당자가 아직 정하지 않은 주
+    made_from: str = "확정한 주간호({numbers})의 소식을 모아 다시 썼습니다."
+    skipped_weeks: str = "자료를 모으지 않은 주: {names}."
+    searched_weeks: str = "{names}는 주간호가 없어 자료를 새로 찾았습니다."
+    waiting_weeks: str = "아직 확정되지 않은 주: {names}."
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
+    proposal_unchecked: str = "‘{heading}’은 AI 제안입니다. 담당자 확인 전입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
     notes_heading: str = "읽기 전에"
     period_note: str = "{range}에 공개된 자료를 모았습니다."
+    as_of_note: str = "{as_of}으로 만들었습니다. 그 뒤에 나온 자료는 들어 있지 않습니다."
     not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
     empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
+    unused_lanes: str = "자료는 찾았으나 싣지 않은 갈래: {names}."
     empty_fields: str = "실은 소식이 없는 분야: {names}."
     outside: str = "{number}{eun} 조사 기간 밖({date})에 나온 자료입니다."
     unsure_date: str = "{number}{eun} 발행일을 {date}까지만 확인했습니다."
@@ -271,6 +301,7 @@ class PeriodicalSettings(_Config):
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
+    home_names: dict[str, str] = Field(default_factory=dict)  # 영어 자료의 국내 도시 → 우리말 이름
     sources: tuple[SourceSpec, ...] = ()
     find: FindSettings = FindSettings()
     weekly: WeeklySettings = WeeklySettings()

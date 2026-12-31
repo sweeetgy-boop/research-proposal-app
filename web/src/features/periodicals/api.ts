@@ -49,7 +49,7 @@ export interface About {
   palettes: Palette[];
   conditions: Named[];
   /** 주간의 표지 글자가 더 커서 제목 상한이 따로 있다(`cover_title_weekly`) */
-  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
+  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; month_proposals: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
 }
 export interface PeriodRow {
   id: string;
@@ -57,6 +57,8 @@ export interface PeriodRow {
   end: string;
   label: string;
   range_label: string;
+  /** 끝난 기간인가. 아니면 말일에 미리 만드는 이달이다 */
+  over: boolean;
   exists: boolean;
 }
 interface Head {
@@ -90,6 +92,10 @@ export interface Week {
   /** 확정된 주간호 — 없으면 빈칸 */
   issue: string;
   number: number | null;
+  /** 몇 번째 판 — 확정한 것이 없으면 null */
+  edition: number | null;
+  /** fixed: 확정한 주간호 / draft: 만들었지만 확정 전 / none: 없음 */
+  state: "fixed" | "draft" | "none";
   choice: "" | "find" | "skip";
 }
 export type StepKey = "period" | "find" | "pick" | "cover" | "edit" | "fix";
@@ -109,7 +115,8 @@ export type MakeIssue = Head & {
   picks: string[];
   lead: string;
   weeks: Week[];
-  made_from: { issue: string; number: number | null; edition: number }[];
+  /** 재료로 쓴 주간호와 그때의 판. changed: 그 뒤 바뀐 것(없으면 빈 글) / kept: 알고도 그대로 두기로 했다 */
+  made_from: { issue: string; number: number | null; edition: number; kept: boolean; changed: string }[];
   plan: Plan | null;
   cover_work: CoverWork;
   /** 제목이 AI 의 첫 후보 그대로다 — 담당자가 고르거나 고쳐 써야 확정된다 */
@@ -118,9 +125,18 @@ export type MakeIssue = Head & {
   cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
   content: Content | null;
   slots: Record<string, string>;
+  /** 이어 쓸 묶음 — 글이 없거나 심층 주제가 바뀐 것 */
+  to_write: string[];
+  /** 쪽에 맞추느라 앱이 내린 글 */
+  lowered: { id: string; label: string; text: string }[];
   problems: Problem[];
   /** `needed` = 아직 견주지 않은 글의 수 */
   compare: { enabled: boolean; needed: number; rows: CompareRow[] };
+  /** 끝나지 않은 달에 만들었으면 "12월 31일 오전 기준" — 아니면 빈칸 */
+  as_of: string;
+  over: boolean;
+  /** 담당자가 사람 이름이 아니라고 확인한 말 */
+  not_names: { key: string; word: string; near: string; label: string }[];
   advice: string[];
   job: Job | null;
 };
@@ -261,6 +277,8 @@ const put = (id: string, what: string, body: object, signal: AbortSignal) => req
 
 export const usePicks = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; lead: string }, signal) => put(id, "picks", b, signal));
 export const useWeeks = (id: string) => useChange(id, (b: { base_version: number; weeks: Pick<Week, "start" | "choice">[] }, signal) => put(id, "weeks", b, signal));
+export const useKeepWeeks = (id: string) => useChange(id, (b: { base_version: number; issues: string[] }, signal) => put(id, "weeks/kept", b, signal));
+export const usePutBack = (id: string) => useChange(id, (b: { base_version: number; piece: string }, signal) => put(id, "lowered", b, signal));
 export const usePlan = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; topic: string }, signal) => put(id, "plan", b, signal));
 export const useCover = (id: string) => useChange(id, (b: CoverChange & { base_version: number }, signal) => put(id, "cover", b, signal));
 export const useContent = (id: string) => useChange(id, (b: { base_version: number; content: Content }, signal) => put(id, "content", b, signal));
@@ -272,6 +290,8 @@ export const useDropItem = (id: string) =>
 export const useRetitle = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }, signal) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body, signal }));
 export const useCompared = (id: string) => useChange(id, (b: { base_version: number; keys: string[]; checked: boolean }, signal) => put(id, "compared", b, signal));
+export const useNotName = (id: string) => useChange(id, (b: { base_version: number; key: string; checked: boolean }, signal) => put(id, "names", b, signal));
+export const useAsOf = (id: string) => useChange(id, (b: { base_version: number; on: boolean }, signal) => put(id, "as-of", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });
 /** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */
@@ -329,7 +349,7 @@ export function useEnter(id: string) {
 }
 
 /** 뒤에서 도는 일 — 시작하면 바로 돌아오고 진행은 `useProgress` 가 읽는다 */
-export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean } | { do: "plan" | "topics" | "cover" | "compare" | "stop" };
+export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean; fill?: boolean } | { do: "plan" | "topics" | "cover" | "compare" | "stop" };
 export function useJobAction(id: string) {
   const qc = useQueryClient();
   return useMutation({

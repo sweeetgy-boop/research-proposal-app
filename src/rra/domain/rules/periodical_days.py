@@ -26,6 +26,11 @@ _AHEAD = re.compile(
 )
 
 
+_DONE = re.compile(rf"(?:{_DID})(?:[·‧,]\s?(?:{_DID}))*(?:했|됐|되었|하였)")
+_NAMED = re.compile(_DID)
+_TOLD_AFTER = re.compile(r"고\s|며|는|던")  # "시행한다고 밝혔다"
+
+
 def _day(m: re.Match[str], told: date) -> date | None:
     year, month, day = (int(x) if x else 0 for x in (m[1] or m[4], m[2] or m[5], m[3] or m[6]))
     said, month = month, month or told.month
@@ -39,6 +44,23 @@ def _day(m: re.Match[str], told: date) -> date | None:
         return date(told.year + late, 1 if late else told.month + 1, day)
     except ValueError:
         return None
+
+
+def mistimed(text: str, source: str, told: date | None, end: date) -> bool:
+    """자료가 앞일로만 적은 일("9일 고시한다")을 "고시했다" 로 쓰거나, 이미 지난 날의 일을 자료의
+    말 그대로 "고시한다" 로 썼는가."""
+    ahead = {w for m in _AHEAD.finditer(source) for w in _NAMED.findall(m[0][-12:])}
+    did = {w for m in _DONE.finditer(source) for w in _NAMED.findall(m[0])}
+    if any(w in ahead - did for m in _DONE.finditer(text) for w in _NAMED.findall(m[0])):
+        return True
+    return any(
+        told is not None
+        and m[0].endswith("다")
+        and not _TOLD_AFTER.match(text, m.end())
+        and (day := _day(m, told)) is not None
+        and day <= end
+        for m in _AHEAD.finditer(text)
+    )
 
 
 def due(

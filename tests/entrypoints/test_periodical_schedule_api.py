@@ -90,7 +90,7 @@ async def test_a_draft_made_by_the_schedule_is_marked_until_it_is_published(app)
 
 
 async def test_switched_off_the_addresses_are_gone(tmp_path):
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, turn_off=("periodicals",))
     async with client_for(app) as c:
         assert (await c.get(f"{BASE}/schedule", headers=AUTH)).status_code == 404
         put = await c.put(f"{BASE}/notify", headers=AUTH, json={"on": True})

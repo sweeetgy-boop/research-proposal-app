@@ -7,6 +7,7 @@ from typing import Protocol
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_big import BigNumbers
 from rra.adapters.rendering._periodical_html import (
+    AIR,
     cover,
     esc,
     glance,
@@ -16,6 +17,7 @@ from rra.adapters.rendering._periodical_html import (
     sup,
     title,
 )
+from rra.adapters.rendering._periodical_sources import SourceLines
 from rra.domain.models.periodical_content import (
     DeepArticle,
     MonthFlow,
@@ -34,24 +36,25 @@ class DrawSvg(Protocol):
 
 
 def month_pages(
-    sheet: PeriodicalSheet, c: MonthlyContent, svg: DrawSvg, big: BigNumbers
+    sheet: PeriodicalSheet, c: MonthlyContent, svg: DrawSvg, big: BigNumbers, lines: SourceLines
 ) -> list[str]:
     return [
         cover(sheet),
-        page(sheet, 2, glance(sheet, c.highlights, big), top="under-strip", strip=True),
-        page(sheet, 3, _flow(sheet, c.flow)),
-        page(sheet, 4, _stages(sheet, c.deep)),
+        page(sheet, 2, glance(sheet, c.highlights, big), top="under-strip fill", strip=True),
+        page(sheet, 3, _flow(sheet, c.flow), top="fill"),
+        page(sheet, 4, _stages(sheet, c.deep), top="fill"),
         page(sheet, 5, _figures(sheet, c.deep, svg)),
-        page(sheet, 6, _news(sheet, c)),
+        page(sheet, 6, _news(sheet, c), top="fill"),
         page(sheet, 7, _proposals(sheet, c)),
-        page(sheet, 8, _sources(sheet)),
+        page(sheet, 8, _sources(sheet, lines), top="fill"),
     ]
 
 
 def _flow(sheet: PeriodicalSheet, flow: MonthFlow) -> str:
     lead = said(sheet, flow.lead)
     top = f'<p class="lead" data-slot="flow">{lead}</p>' if lead else ""
-    return f'<h2 class="se">{T.FLOW}</h2>{top}<div class="weeks">' + "".join(
+    other = " other" if T.other_month(flow.weeks) else ""
+    return f'<h2 class="se">{T.FLOW}</h2>{top}<div class="weeks{other}">' + "".join(
         _week(sheet, w) for w in flow.weeks
     ) + "</div>"  # fmt: skip
 
@@ -64,7 +67,7 @@ def _week(sheet: PeriodicalSheet, w: WeekRow) -> str:
             for line in w.lines
             if line.text.text.strip()
         )
-        or f'<div class="none">{esc(sheet.empty_week)}</div>'
+        or f'<div class="none">{esc(sheet.empty_line(w.start))}</div>'
     )
     return (
         f'<div class="week" data-slot="flow.{w.start.isoformat()}"><div class="when">'
@@ -82,7 +85,7 @@ def _stages(sheet: PeriodicalSheet, deep: DeepArticle) -> str:
         f'<div class="k">{esc(kicker)}</div>'
         f'<h2 class="se deep-title" data-slot="deep.title">{title(deep.title.text)}</h2>'
         f'<p class="lead" data-slot="deep.body">{said(sheet, deep.body, deep.title.sources)}</p>'
-        f'<div class="stages">{boxes}</div>'
+        f'<div class="stages{" odd" if len(deep.stages) % 2 else ""}">{boxes}</div>'
     )
 
 
@@ -94,7 +97,7 @@ def _stage(sheet: PeriodicalSheet, s: Stage, number: int, late: bool) -> str:
     return (
         f'<div class="stage box{" late" if late else ""}" data-slot="deep.stages.{s.id}">'
         f'<div class="se number">{number}</div><div class="name">{esc(s.name)}</div>'
-        f'<div class="note">{esc(s.note)}</div>{cases}</div>'
+        f'<div class="note">{esc(s.note)}</div><div class="cases">{cases}</div></div>'
     )
 
 
@@ -151,13 +154,14 @@ def _news(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
             for r in rows
         )
         field = f'<div class="field">{esc(name)}</div>'
-        out.append(f'<div class="group">{field}<div>{items}</div></div>')
+        out.append(AIR + f'<div class="group">{field}<div>{items}</div></div>')
     return "".join(out)
 
 
 def _proposals(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
     lead = said(sheet, c.insights)
-    top = f'<p class="lead" data-slot="insights">{lead}</p>' if lead else ""
+    tag = "" if c.insights_checked else f'<span class="tag first">{T.AI_TAG}</span>'
+    top = f'<p class="lead" data-slot="insights">{tag}{lead}</p>' if lead else ""
     cards = "".join(_proposal(sheet, p, n) for n, p in enumerate(c.proposals, 1))
     note = f'<p class="notes">{esc(sheet.proposal_note)}</p>' if sheet.proposal_note else ""
     return f'<h2 class="se">{T.PROPOSALS}</h2>{top}{cards}{note}'
@@ -175,14 +179,16 @@ def _proposal(sheet: PeriodicalSheet, p: ProjectProposal, number: int) -> str:
     )
 
 
-def _sources(sheet: PeriodicalSheet) -> str:
+def _sources(sheet: PeriodicalSheet, lines: SourceLines) -> str:
+    shown = lines.fitted([s.text for s in sheet.sources], " ".join(sheet.notes))
     rows = "".join(
-        f"<div><b>[{s.number}]</b><span>{link(s.text, s.url)}</span></div>" for s in sheet.sources
+        f'{AIR}<div class="source"><b>[{s.number}]</b><span>{link(text, s.url)}</span></div>'
+        for s, text in zip(sheet.sources, shown, strict=True)
     )
     notes = " ".join(map(esc, sheet.notes))
     box = (
-        f'<div class="reading box" data-slot="notes"><b>{esc(sheet.notes_heading)}</b><br>{notes}'
-        "</div>"
+        f'{AIR}<div class="reading box" data-slot="notes"><b>{esc(sheet.notes_heading)}</b>'
+        f"<br>{notes}</div>"
         if notes
         else ""
     )

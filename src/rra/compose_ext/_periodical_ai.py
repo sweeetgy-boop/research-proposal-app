@@ -8,11 +8,12 @@ from pathlib import Path
 def writer(parts, cfg):
     """PeriodicalWriterPort. 외부 AI 만 쓴다 — 로컬 모델 자리는 보지 않는다. 키가 없으면 누를 때마다
     연결되지 않는다고 알린다(지난 호를 보는 화면까지 꺼지지 않게)."""
-    from rra.application.usecases.write_periodical import WritePeriodical, WriterVoices
+    from rra.application.usecases.write_monthly import MonthlyPrompts, WriteMonthly
+    from rra.application.usecases.write_periodical import WriterVoices
     from rra.composition import build_llm_cost_meter
 
     named = parts.prompts.named
-    return WritePeriodical(
+    return WriteMonthly(
         WriterVoices(
             summary=parts.ask("periodical_summary").argon,
             write=parts.ask("periodical_write").argon,
@@ -22,6 +23,15 @@ def writer(parts, cfg):
             lead_prompt=named("periodical_lead"),
             topics_prompt=named("periodical_topics"),
             plan_prompt=named("periodical_plan"),
+        ),
+        MonthlyPrompts(
+            rules=named("periodical_month"),
+            glance=named("periodical_month_glance"),
+            flow=named("periodical_month_flow"),
+            stages=named("periodical_month_stages"),
+            figures=named("periodical_month_figures"),
+            news=named("periodical_month_news"),
+            ideas=named("periodical_month_ideas"),
         ),
         build_llm_cost_meter(parts.settings),
         cfg,

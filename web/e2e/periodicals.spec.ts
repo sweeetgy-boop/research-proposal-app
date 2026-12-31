@@ -235,7 +235,7 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   const n = await weeks.count();
   expect(n).toBeGreaterThanOrEqual(4);
   for (let i = 0; i < n; i++) {
-    const radio = weeks.nth(i).getByRole("radio", { name: i === 0 ? "비워 두기" : "자료를 새로 찾기" });
+    const radio = weeks.nth(i).getByRole("radio", { name: i === 0 ? "빼고 진행" : "자료를 새로 찾기" });
     if (!(await radio.count())) continue; // 다른 시험이 확정한 주
     await choose(radio);
     await page.waitForLoadState("networkidle");
@@ -249,8 +249,15 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   await page.getByRole("button", { name: "AI에게 후보 받기" }).click();
   await finished(page, "핵심과 심층 주제 고르기");
   const picks = page.getByRole("group", { name: /이달의 핵심/ }).getByRole("checkbox");
-  for (let i = 0; i < 5; i++) await picks.nth(i).check();
-  await expect(picks.nth(5)).toBeDisabled();
+  // 앱이 크기 순으로 다섯을 미리 고른다. 하나를 빼야 다른 것을 고를 수 있다
+  const on = await Promise.all((await picks.all()).map((x) => x.isChecked()));
+  expect(on.filter(Boolean)).toHaveLength(5);
+  const first = picks.nth(on.indexOf(true));
+  const spare = picks.nth(on.indexOf(false));
+  await expect(spare).toBeDisabled();
+  await first.uncheck();
+  await spare.check();
+  await expect(first).toBeDisabled();
   await page.getByRole("group", { name: "심층 주제 하나" }).getByRole("radio").first().check();
   await clean(page);
   await shot(page, "08-월간-핵심-고르기");
@@ -260,6 +267,7 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   await cover(page, false);
   await step(page, /고치기/);
   await confirmAll(page, "과제 제안 1");
+  await confirmAll(page, "시사점");
   await clean(page);
   await shot(page, "09-월간-고치기", false);
   await publish(page);

@@ -41,6 +41,7 @@ class _Diagram(_Model):
 
 class Side(_Model):
     label: Line = ""  # "전"·"후" 대신 쓸 이름
+    about: str = Field(default="", max_length=10)  # 값 앞에 작게 — "약"
     measure: Measure = Field(default_factory=Measure)
     lines: list[Line] = Field(default_factory=list, max_length=10)
 

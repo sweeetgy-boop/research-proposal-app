@@ -141,13 +141,18 @@ class FilePeriodicalStore(_Root):
             path = self._dir(issue.id) / "issue.json"
             with contextlib.suppress(PeriodicalNotFound):
                 return self._issue(issue.id, path), False
-            self._write(path, _dump(issue))
-            return issue, True
+            made = issue.model_copy(update={"format": FORMAT})
+            self._write(path, _dump(made))
+            return made, True
 
-    def _current(self, issue_id: str, base_version: int) -> Issue:
+    def _writable(self, issue_id: str) -> Issue:
         now = self.get(issue_id)
         if now.format > FORMAT:
-            raise PeriodicalReadOnly("더 새 버전의 앱이 저장한 호라 고칠 수 없습니다.")
+            raise PeriodicalReadOnly
+        return now
+
+    def _current(self, issue_id: str, base_version: int) -> Issue:
+        now = self._writable(issue_id)
         if now.version != base_version:
             raise PeriodicalConflict("그사이 다른 곳에서 고쳤습니다. 화면을 새로 고쳐 주십시오.")
         return now
@@ -155,7 +160,7 @@ class FilePeriodicalStore(_Root):
     def save(self, issue: Issue, *, base_version: int) -> Issue:
         with self._locked():
             self._current(issue.id, base_version)
-            saved = issue.model_copy(update={"version": base_version + 1})
+            saved = issue.model_copy(update={"version": base_version + 1, "format": FORMAT})
             self._write(self._dir(issue.id) / "issue.json", _dump(saved))
             return saved
 
@@ -183,6 +188,7 @@ class FilePeriodicalStore(_Root):
                 raise PeriodicalConflict("호수나 판이 어긋났습니다. 다시 확정해 주십시오.")
             fixed = issue.model_copy(
                 update={
+                    "format": FORMAT,
                     "status": "fixed",
                     "version": base_version + 1,
                     "published": issue.edition,
@@ -216,7 +222,7 @@ class FilePeriodicalStore(_Root):
 
     def reserve_number(self, issue_id: str, kind: IssueKind) -> int:
         with self._locked():
-            if self.get(issue_id).kind != kind:
+            if self._writable(issue_id).kind != kind:
                 raise PeriodicalConflict("호의 종류가 다릅니다.")
             taken = self._numbers(kind)
             number = next_number(taken, issue_id)
@@ -250,7 +256,7 @@ class FilePeriodicalStore(_Root):
 
     # ── 그림 ─────────────────────────────────────────────
     def put_image(self, issue_id: str, data: bytes) -> str:
-        self.get(issue_id)
+        self._writable(issue_id)
         sha = hashlib.sha256(data).hexdigest()
         path = self._dir(issue_id) / "covers" / f"{sha}.jpg"
         with _disk():

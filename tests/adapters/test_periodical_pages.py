@@ -9,7 +9,7 @@ from rra.adapters.rendering._periodical_look import inks
 from rra.adapters.rendering._periodical_text import split_bold
 from rra.adapters.rendering.periodical_svg import to_png, to_svg
 from rra.application.ports.periodical_print import PeriodicalPagesPort, PrintFailed
-from rra.domain.models.periodical_content import Sentence
+from rra.domain.models.periodical_content import NoteBlock, Sentence
 from rra.domain.models.periodical_diagram import Bar, Bars, BeforeAfter, Measure, Side
 from rra.domain.rules.periodical_drawing import draw
 from tests.periodical_sample import (
@@ -38,7 +38,7 @@ def html():
 def test_the_port_and_the_four_pages(html):
     assert isinstance(PAGES, PeriodicalPagesPort)
     assert re.findall(r'<section class="p[^"]*" data-page="(\d)"', html) == ["1", "2", "3", "4"]
-    assert ">주간\u00a0 제7호\u00a0 2031년 3월 2주<" in html
+    assert ">주간\u00a0 제7호\u00a0 2031년\xa03월 2주<" in html
 
 
 def test_nothing_outside_the_file_is_called(html):
@@ -107,8 +107,8 @@ def test_the_body_and_its_bold_words_are_escaped():
     lead.body = [Sentence(text=bad, sources=["n1"], bold=["굵은 <i>말</i>"])]
     page = body_of(PAGES.html(sheet(content=content(lead=lead)), picture()))
     assert (
-        "&lt;script&gt;a()&lt;/script&gt; &amp; <b>굵은 &lt;i&gt;말&lt;/i&gt;</b> 끝 <sup>[1]</sup>"
-        in page
+        "&lt;script&gt;a()&lt;/script&gt; &amp; <b>굵은 &lt;i&gt;말&lt;/i&gt;</b>"
+        " 끝\u00a0<sup>[1]</sup>" in page
     )
     assert "<script" not in page and "<i>" not in page
 
@@ -133,9 +133,9 @@ def test_a_source_of_the_title_or_the_number_is_never_lost():
     lead.figure.item = "n2"
     page = body_of(PAGES.html(
         sheet(content=content(news=rows, highlights=top, lead=lead)), picture()))  # fmt: skip
-    assert "<h3>가상 열차 소식</h3><p> <sup>[1]</sup></p>" in page
-    assert "거리다. <sup>[2]</sup> <sup>[1]</sup>" in page
-    assert "<p> <sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
+    assert "<h3>가상 열차 소식</h3><p>\u00a0<sup>[1]</sup></p>" in page
+    assert "거리다.\u00a0<sup>[2]</sup>\u00a0<sup>[1]</sup>" in page
+    assert "<p>\u00a0<sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
 
 
 def test_colours_come_only_from_the_chosen_palette():
@@ -198,7 +198,7 @@ def test_the_month_has_eight_pages_and_the_named_slots(monthly):
     slots = set(re.findall(r'data-slot="([^"]+)"', monthly))
     assert slots == {
         "cover.title", "cover.subtitle", *(f"highlights.m{n}" for n in range(5)), "flow",
-        *(f"flow.{d}" for d in ("2030-12-30", "2031-01-06", "2031-01-13", "2031-01-20",
+        *(f"flow.{d}" for d in ("2031-01-01", "2031-01-06", "2031-01-13", "2031-01-20",
                                 "2031-01-27")),
         "deep.title", "deep.body", *(f"deep.stages.s{n}" for n in (1, 2, 3, 4)), "deep.diagram1",
         "deep.diagram2", "deep.dark", "deep.notes.a1", "deep.notes.a2", "news.r1", "news.r2",
@@ -206,11 +206,11 @@ def test_the_month_has_eight_pages_and_the_named_slots(monthly):
     }  # fmt: skip
 
 
-def test_the_flow_names_weeks_by_their_thursday_and_other_months_days(monthly):
+def test_the_flow_counts_the_weeks_of_its_month(monthly):
     weeks = re.findall(r'<div class="se">(\d)주</div>', monthly)
     assert weeks == ["1", "2", "3", "4", "5"]
-    assert "<b>12/30</b>" in monthly and "<b>1일</b>" in monthly  # 앞 달의 날은 달까지
-    assert "12. 30.~1. 5." in monthly
+    assert "<b>1일</b>" in monthly and "<b>27일</b>" in monthly
+    assert "1. 1.~1. 5." in monthly and "1. 27.~1. 31." in monthly  # 그 달의 날만
 
 
 def test_the_comparison_goes_into_the_dark_box_with_its_condition(monthly):
@@ -220,8 +220,10 @@ def test_the_comparison_goes_into_the_dark_box_with_its_condition(monthly):
     assert "최댓값" in monthly.split('<div class="dark box">')[0]
 
 
-def test_only_unchecked_project_ideas_are_marked_as_from_ai(monthly):
-    assert monthly.count("AI 제안") == 1
+def test_only_unchecked_ideas_are_marked_as_from_ai(monthly):
+    assert monthly.count("AI 제안") == 2  # 시사점과 과제 제안 하나
+    done = month_sheet(month(insights_checked=True))
+    assert body_of(PAGES.html(done, picture())).count("AI 제안") == 1
     assert "제안은 지어낸 의견이다." in monthly
 
 
@@ -242,3 +244,12 @@ def test_a_week_without_news_says_so(monthly):
 def test_an_empty_month_is_still_eight_pages():
     empty = body_of(PAGES.html(month_sheet(type(month())(), sources=[], notes=[]), picture()))
     assert empty.count('<section class="p') == 8 and 'class="dark box"' not in empty
+
+
+def test_a_month_without_a_dark_piece_or_notes_draws_no_empty_box():
+    made = month()
+    made.deep.dark, made.deep.notes = NoteBlock(id="dark"), []
+    made.deep.diagrams = made.deep.diagrams[:1]
+    page = body_of(PAGES.html(month_sheet(made), picture()))
+    back = page.split('data-page="5"')[1].split('data-page="6"')[0]
+    assert 'data-slot="deep.dark"' not in back and "<h3></h3>" not in back

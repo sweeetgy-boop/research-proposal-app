@@ -45,6 +45,7 @@ from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_prompts as prompts
@@ -52,6 +53,7 @@ from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.trust import escape_untrusted
 
 logger = logging.getLogger("rra.periodical")
 T = TypeVar("T")
@@ -160,6 +162,9 @@ class WritePeriodical:
     ) -> MonthPlan:
         spare = self._cfg.ai.spares
         head = f"[고를 수] 핵심 {highlights + spare}개, 심층 주제 {topics + spare}개"
+        if leads := sizes.leads_by_week(period, items):  # 달 전체를 한눈에 견주게
+            rows = (f"- {n}주 {i.id}: {escape_untrusted(i.title)}" for n, i in leads)
+            head += "\n[주마다의 핵심 소식]\n" + "\n".join(rows)
 
         def read(said: Mapping[str, Any]) -> MonthPlan | None:
             plan = MonthPlan(
@@ -233,10 +238,7 @@ class WritePeriodical:
         news = fit.fewest([r for r in made if r], self._cfg.weekly.news, self._cfg.first_lanes)
         limits, room = self._cfg.text, self._cfg.text.news_chars
         return WeeklyContent(
-            highlights=[
-                fit.short_highlight(h, limits.highlight_chars)
-                for h in highlights
-            ],
+            highlights=[fit.short_highlight(h, limits.highlight_chars) for h in highlights],
             lead=article,
             news=[
                 r.model_copy(update={"id": f"r{n}", "body": fit.short_body(r.body, room)})
@@ -378,9 +380,7 @@ class WritePeriodical:
             got = got.model_copy(update={"diagram": min(drew, key=answers.plainness)})
         return got
 
-    def _left_out(
-        self, page: WeeklyContent, request: WriteRequest, base: texts.Ground
-    ) -> list[str]:
+    def _left_out(self, page: Content, request: WriteRequest, base: texts.Ground) -> list[str]:
         """수에서 빠뜨린 조건과 집계 기간, 제목에서 빠뜨린 계획 — 한 번 더 부탁할 말."""
         lost = [p for p in texts.recheck(page, Cover(), base, self._cfg) if p.code == "condition"]
         told = [f"{p.text} — “{p.quote}”" for p in lost]
@@ -397,7 +397,7 @@ class WritePeriodical:
             " 이 수를 넣은 문장을 쓴다."
             for title, number in relations.unsaid(page.highlights)
         ]
-        if not relations.note_tells(page.lead):
+        if isinstance(page, WeeklyContent) and not relations.note_tells(page.lead):
             told.append(
                 f"큰 숫자 {page.lead.figure.measure.text}: `figure_note` 가 이 수를 말하지 않는다."
                 " 이 수를 넣어 무엇인지 말하는 문장을 쓴다."

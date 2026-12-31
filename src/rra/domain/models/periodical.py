@@ -12,12 +12,13 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from calendar import monthrange
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_content import Content, Lowered
 from rra.domain.models.periodical_diagram import ItemId, Measure
 
 IssueKind = Literal["weekly", "monthly"]
@@ -25,7 +26,7 @@ ISSUE_KINDS: tuple[IssueKind, ...] = ("weekly", "monthly")
 IssueStatus = Literal["draft", "fixed"]
 DatePrecision = Literal["day", "month", "year"]
 ISSUE_ID = r"^(?:weekly-\d{8}|monthly-\d{6})$"
-FORMAT = 1  # 저장 모양의 판. 이보다 큰 것은 읽기만 한다
+FORMAT = 2  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
 DEFAULT_COVER = "default"  # Cover.image — 기본 표지를 골랐다
 
 IssueId = Annotated[str, Field(pattern=ISSUE_ID)]
@@ -38,8 +39,7 @@ class _Model(BaseModel):
 
 
 class Period(_Model):
-    """주는 월요일~일요일. 달은 그 달에 드는 주(목요일로 정한다)를 모두 합친 것 — 2027년 1월은
-    1월 4일~31일이다. 주간과 월간 사이에 빠지거나 겹치는 날이 없다. 양 끝 날짜를 포함한다."""
+    """주는 월요일~일요일, 달은 1일~말일. 양 끝 날짜를 포함한다."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -52,16 +52,12 @@ class Period(_Model):
         days = (self.end - self.start).days + 1
         whole = self.start.weekday() == 0 and days == 7
         if self.kind == "monthly":
-            first, last = self.start + timedelta(days=3), self.end - timedelta(days=3)
             whole = (
-                self.start.weekday() == 0
-                and days in (28, 35)
-                and first.day <= 7
-                and (first.year, first.month) == (last.year, last.month)
-                and (last + timedelta(days=7)).month != last.month
+                self.start.day == 1
+                and self.end.day == monthrange(self.start.year, self.start.month)[1] == days
             )
         if not whole:
-            raise ValueError("주간은 월요일~일요일, 월간은 그 달에 드는 주를 모두 합친 기간입니다.")
+            raise ValueError("주간은 월요일~일요일, 월간은 1일~말일입니다.")
         return self
 
 
@@ -146,6 +142,8 @@ class NewsItem(_Model):
     terms: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=30)
     retitled: bool = False  # 담당자가 제목에서 말을 뺐다 — 다시 찾아도 고친 제목을 둔다
     title_before: str = Field(default="", max_length=1000)  # 빼기 전의 제목. 사람 이름은 ○○○
+    # 확정한 주간호에서 온 소식의 무게 — 2 그 주의 핵심 기사, 1 '이번 주 한눈에', 0 나머지
+    weight: int = Field(default=0, ge=0, le=2)
 
 
 class LaneResult(_Model):
@@ -214,13 +212,15 @@ class MadeFrom(_Model):
     issue: IssueId
     number: int | None = None
     edition: int = Field(ge=1)
+    kept: str = Field(default="", max_length=60)  # 바뀐 것을 알고도 그대로 두기로 한 때의 상태
 
 
 class WeekChoice(_Model):
     """확정된 주간호가 없는 주를 어떻게 할지 — 담당자가 고른다."""
 
-    start: date  # 그 주의 월요일
+    start: date  # 그 달에서 그 주의 첫날 — 월요일이거나 1일
     choice: Literal["", "find", "skip"] = ""
+    looked: bool = False  # 그 주의 자료를 새로 찾아 담았다
 
 
 class Suggestion(_Model):
@@ -262,7 +262,9 @@ class PeriodicalJob(_Model):
 
 # ── 예약 실행 ────────────────────────────────────────────
 NoticeState = Literal["", "mailed", "done"]  # 아직 · 메일만 나갔다 · 알림함에 넣었다
-TryResult = Literal["running", "made", "existed", "taken", "no_items", "cost_cap", "failed"]
+TryResult = Literal[
+    "running", "made", "existed", "taken", "no_items", "no_weeklies", "cost_cap", "failed"
+]
 
 
 class ScheduledTry(_Model):
@@ -298,6 +300,23 @@ class Compared(_Model):
     confirmed: bool = False  # 담당자가 보고 "확인함" 을 눌렀다
 
 
+class SeenName(_Model):
+    """사람 이름으로 보이는 말 하나 — `key` 는 자리·말·앞뒤 글의 지문이라 글이 바뀌면 달라진다."""
+
+    key: Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+    word: str = Field(min_length=1, max_length=10)
+    near: str = Field(max_length=80)  # 앞뒤 글
+
+
+class NotAName(SeenName):
+    """담당자가 사람 이름이 아니라고 확인한 말 — 되돌려도 지우지 않고 줄을 더한다."""
+
+    slot: str = Field(max_length=60)
+    checked: bool = True
+    by: str = Field(default="", repr=False)
+    at: str = ""
+
+
 # ── 호 ───────────────────────────────────────────────────
 class Issue(_Model):
     id: IssueId
@@ -314,6 +333,8 @@ class Issue(_Model):
     updated_at: str = ""
     fixed_at: str = ""
     found_at: str = ""  # 자료를 찾은 때. 비어 있으면 아직 찾지 않았다
+    # 끝나지 않은 달에 만들었으면 어느 때까지의 자료인가 (UTC). 표지와 마지막 쪽에 찍는다
+    as_of: str = Field(default="", max_length=40)
     lanes: list[LaneResult] = Field(default_factory=list, max_length=20)
     items: list[NewsItem] = Field(default_factory=list, max_length=2000)
     next_item: int = Field(default=1, ge=1)
@@ -322,10 +343,12 @@ class Issue(_Model):
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
     compared: list[Compared] = Field(default_factory=list, max_length=3000)
+    not_names: list[NotAName] = Field(default_factory=list, max_length=500)
     # 월간에만
     made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
     weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
     plan: MonthPlan | None = None
+    lowered: list[Lowered] = Field(default_factory=list, max_length=200)
     # 글쓰기에 든 비용의 합. 단가를 모르는 호출은 세기만 한다
     text_cost_usd: float = Field(default=0, ge=0)
     unpriced_calls: int = Field(default=0, ge=0)
@@ -334,6 +357,12 @@ class Issue(_Model):
     def kind(self) -> IssueKind:
         return self.period.kind
 
+    @property
+    def cleared(self) -> frozenset[str]:
+        """사람 이름이 아니라고 확인한 말의 지문 — 같은 것은 마지막 줄이 이긴다."""
+        last = {n.key: n.checked for n in self.not_names}
+        return frozenset(k for k, checked in last.items() if checked)
+
 
 class Overflow(_Model):
     """칸을 넘친 글 — 글자를 줄이지 않고 알린다.
@@ -341,7 +370,7 @@ class Overflow(_Model):
     자리 이름(`rules/periodical_layout.slots`): `cover.title` · `cover.subtitle` ·
     `highlights.<id>` · `news.<id>` · `sources` · `notes`, 쪽 전체가 넘치면 `page.<쪽>`.
     주간 `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` · `lead.meaning`.
-    월간 `flow` · `flow.<월요일>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
+    월간 `flow` · `flow.<그 주의 첫날>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
     `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`."""
 
     slot: str
@@ -358,3 +387,4 @@ class Problem(_Model):
     label: str = ""  # 자리의 이름 — 화면에 보이는 말
     quote: str = ""  # 걸린 문장
     key: str = ""  # 자료와 견준 결과의 것이면 그 지문 — "확인함" 에 보낸다
+    names: list[SeenName] = Field(default_factory=list)  # 사람 이름으로 보이는 말

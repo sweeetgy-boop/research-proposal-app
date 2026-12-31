@@ -12,6 +12,7 @@ from rra.domain.models.periodical import Issue, NewsItem, Overflow
 from rra.domain.models.periodical_content import (
     Content,
     Highlight,
+    MonthlyContent,
     NewsRow,
     Sentence,
     WeeklyContent,
@@ -107,10 +108,20 @@ def fewest(rows: Sequence[NewsRow], most: int, first: Collection[str] = ()) -> l
     return out
 
 
+def shorter_highlights(rows: Sequence[Highlight]) -> list[Highlight] | None:
+    """'한눈에' 의 문장 하나를 덜어 낸다 — 어느 칸이 넘쳤든 한 쪽을 나눠 쓰므로 가장 긴 것부터."""
+    long = [h for h in rows if len(h.body) > 1 and not _by_hand(h)]
+    if not long:
+        return None
+    most = max(long, key=lambda h: sum(len(s.text) for s in h.body))
+    return [_shorter(h) if h is most else h for h in rows]
+
+
 def lighter(
     content: Content, overflows: Iterable[Overflow], first: Collection[str] = ()
 ) -> Content | None:
-    """넘친 쪽을 한 걸음 덜어 낸 내용. 덜 것이 없거나 월간이면 None."""
+    """넘친 쪽을 한 걸음 덜어 낸 내용. 덜 것이 없으면 None. 월간은
+    `periodical_month_fit` 가 한다."""
     if not isinstance(content, WeeklyContent):
         return None
     slots = {o.slot for o in overflows}
@@ -121,10 +132,8 @@ def lighter(
         rows = without_last(content.news, first)
         update["news"] = [r.model_copy(update={"id": f"r{n}"}) for n, r in enumerate(rows, 1)]
     if "page.2" in slots or any(s.startswith("highlights.") for s in slots):
-        long = [h for h in content.highlights if len(h.body) > 1 and not _by_hand(h)]
-        if long:  # 어느 칸이 넘쳤든 한 쪽을 나눠 쓴다 — 가장 긴 것부터 덜어 낸다
-            most = max(long, key=lambda h: sum(len(s.text) for s in h.body))
-            update["highlights"] = [_shorter(h) if h is most else h for h in content.highlights]
+        if less_text := shorter_highlights(content.highlights):
+            update["highlights"] = less_text
     # 도해 안의 글만 넘친 것은 본문을 덜어도 그대로다
     if "page.3" in slots or any(s.startswith("lead.") and s != "lead.diagram" for s in slots):
         lead = content.lead
@@ -152,13 +161,14 @@ def printed_picks(issue: Issue, content: Content) -> list[str]:
 
 
 def cover_items(issue: Issue) -> list[NewsItem]:
-    """표지 주제의 바탕 — 핵심 기사의 소식이 먼저, 다음이 한눈에 실린 소식. 글이 없으면 고른
-    차례."""
+    """표지 주제의 바탕 — 핵심 기사(월간은 심층 주제)의 소식이 먼저, 다음이 한눈에 실린 소식.
+    글이 없으면 고른 차례."""
     items = picked(issue)
     content = issue.content
-    if not isinstance(content, WeeklyContent):
+    if content is None:
         return sorted(items, key=lambda i: i.id != issue.lead)
-    named = [*content.lead.title.sources[:1]]
+    title = content.deep.title if isinstance(content, MonthlyContent) else content.lead.title
+    named = [*title.sources[:1]]
     named += [i for h in content.highlights for i in h.title.sources]
     by_id = {i.id: i for i in items}
     out = [by_id[i] for i in dict.fromkeys(named) if i in by_id]

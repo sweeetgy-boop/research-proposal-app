@@ -17,14 +17,14 @@ from rra.domain.models.periodical import (
     LaneResult,
     NewsItem,
     OtherPlace,
-    Period,
     SourceDate,
     SourceFind,
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.periodical_names import boasts, hidden, orgs, people
+from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, sure, unnamed
 from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
+from rra.domain.rules.periodical_values import in_home_names
 
 MIN_TITLE = 8  # 이보다 짧은 제목("인사 발령")은 같아도 같은 소식이라 하지 않는다
 MAX_ALSO = 20
@@ -67,8 +67,8 @@ def page_key(url: str) -> str:
 
 
 def _title(title: str) -> str:
-    """견줄 때의 제목 — 띄어쓰기·따옴표·괄호·쉼표만 다르면 같다."""
-    return _MARKS.sub("", unicodedata.normalize("NFKC", title)).casefold()
+    """견줄 때의 제목 — 띄어쓰기·따옴표·괄호·쉼표만 다르면 같다. 저장할 때 뺀 이름은 보지 않는다."""
+    return _MARKS.sub("", unicodedata.normalize("NFKC", unnamed(title))).casefold()
 
 
 def _links(item: FoundItem | NewsItem) -> set[str]:
@@ -161,7 +161,7 @@ def _has(text: str, word: str) -> bool:
 
 
 def choose(
-    finds: Mapping[str, Sequence[SourceFind]], period: Period, settings: PeriodicalSettings
+    finds: Mapping[str, Sequence[SourceFind]], period: periods.Span, settings: PeriodicalSettings
 ) -> tuple[list[Chosen], list[LaneResult]]:
     """갈래마다 찾은 것에서 기간 안의 것만, 같은 소식은 하나로. 갈래 사이에 겹치면 설정에서 앞선
     갈래에 남긴다. 상한을 넘으면 분야 검색어에 많이 걸린 것부터, 한 자료원이 자리를 다 차지하지
@@ -231,9 +231,10 @@ def _merge(twin: Chosen, other: FoundItem) -> None:
 
 
 def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> NewsItem:
-    """저장할 소식 — 번호는 `joined` 가 준다."""
+    """저장할 소식 — 번호는 `joined` 가 준다. 제목의 확실한 사람 이름은 여기서 뺀다."""
     item = c.item
-    return NewsItem(
+    said = [in_home_names(t, cfg.home_names) for t in (item.title, item.text)]
+    done = NewsItem(
         id="n1",
         source=item.source,
         lane=item.lane,
@@ -243,10 +244,20 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
         published=item.published,
         url=item.url,
         summary=summary,
-        facts=facts_in(item.title, item.text, conditions=cfg.conditions),
+        facts=facts_in(*said, conditions=cfg.conditions),
         also=c.also,
-        terms=terms_in(item.title, item.text),
+        terms=terms_in(*said),
     )
+    return nameless(done)
+
+
+def nameless(item: NewsItem) -> NewsItem:
+    """제목에서 확실한 사람 이름을 뺀 소식 — 이름이 없으면 그대로."""
+    title = unnamed(item.title)
+    if title == item.title:
+        return item
+    before = item.title_before or hidden(item.title)
+    return item.model_copy(update={"title": title, "retitled": True, "title_before": before})
 
 
 def terms_in(*texts: str) -> list[str]:
@@ -276,7 +287,7 @@ def joined(
             twin = next((o for o in old if entered_by_hand(o) and page_key(o.url) == page), None)
             if twin is not None:
                 old.remove(twin)
-                items.append(twin)
+                items.append(twin.model_copy(update={"weight": item.weight}))
                 continue
         before = next((o for o in old if alike.same(o, item)), None)
         if before is None:
@@ -286,13 +297,14 @@ def joined(
         old.remove(before)
         if link_key(before.url) != link_key(item.url):  # 같은 소식을 다른 곳에서
             if before.id in keep:
-                items.append(before)
+                items.append(before.model_copy(update={"weight": item.weight}))
             else:
                 items.append(item.model_copy(update={"id": f"n{n}"}))
                 n += 1
             continue
         update: dict[str, object] = {"id": before.id, "summary": item.summary or before.summary}
-        if before.retitled and hidden(item.title) == before.title_before:  # 원래 제목이 그대로다
+        was = item.title_before or hidden(item.title)
+        if before.retitled and was == before.title_before:  # 원래 제목이 그대로다
             update |= {k: getattr(before, k) for k in ("title", "retitled", "title_before")}
         items.append(item.model_copy(update=update))
     items += [o for o in old if o.origin == "entered" or o.id in keep]
@@ -429,7 +441,10 @@ def entered(
     )
 
 
-NAMED_TITLE = "제목에 사람 이름이 있습니다. 출처 제목에서 이름을 빼야 확정할 수 있습니다."
+NAMED_TITLE = (
+    "제목에 사람 이름으로 보이는 말이 있습니다. 이름이면 출처 제목에서 빼 주십시오."
+    " 이름이 아니면 ‘확정하기’에서 확인합니다."
+)
 
 
 _APART = re.compile(r"(?:(?<!\d)\.|\.(?!\d)|[\s,·…'\"“”‘’「」『』《》〈〉()\[\]:;])+")
@@ -437,6 +452,9 @@ _NOT = re.compile(r"안\Z|못|않|없|아니|아닌|\?")
 _ROLE = re.compile(
     r"(?:장|장관|차관|위원|의원|이사|대표|대통령|총리)(?:은|는|이|가|의|과|와|도)?\Z"
 )
+
+
+_NTH_ROLE = re.compile(r"제[1-9](?:차관|부지사|부시장)")
 
 
 def _words(title: str) -> list[str]:
@@ -463,7 +481,7 @@ def retitled(issue: Issue, item_id: str, title: str, cfg: PeriodicalSettings) ->
     title = " ".join(title.split())
     if not _words(title):
         raise EntryRejected("제목을 적어 주십시오.")
-    if names := people(title):
+    if names := sure(title):
         raise EntryRejected(f"사람 이름은 적지 않습니다: {', '.join(names)}")
     original = old.title_before or old.title
     gone = _taken_out(_words(original), _words(title))
@@ -475,7 +493,7 @@ def retitled(issue: Issue, item_id: str, title: str, cfg: PeriodicalSettings) ->
     told = [
         w
         for w in gone
-        if any(c.isdigit() for c in w)
+        if (any(c.isdigit() for c in w) and not _NTH_ROLE.match(w))
         or _NOT.search(w)
         or (any(t in w for t in held) and not _ROLE.search(w))
     ]

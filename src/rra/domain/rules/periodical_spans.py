@@ -8,10 +8,16 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
-from rra.domain.models.periodical_content import WeeklyContent
-from rra.domain.models.periodical_diagram import Measure
+from rra.domain.models.periodical_content import (
+    Content,
+    LeadArticle,
+    MonthlyContent,
+    Sentence,
+    WeeklyContent,
+)
+from rra.domain.models.periodical_diagram import Diagram, Measure
 from rra.domain.rules.periodical_numbers import canonical, facts_in, same_measure
 from rra.domain.rules.periodical_text import diagram_texts, diagram_values
 from rra.domain.rules.periodical_values import plain, showable
@@ -97,28 +103,56 @@ def says_period(text: str) -> bool:
     return _SAID.search(canonical(text)) is not None
 
 
-def _pieces(content: WeeklyContent) -> Iterator[tuple[str, str, list[Measure], set[str]]]:
-    """함께 읽히는 글 한 덩이씩 — (자리, 글, 크게 찍은 값, 출처)."""
+Piece = tuple[str, str, list[Measure], set[str]]  # (자리, 글, 크게 찍은 값, 출처)
+
+
+def _together(where: str, said: Sequence[Sentence], shown: Sequence[Measure] = ()) -> Piece:
+    return where, " ".join(s.text for s in said), list(shown), _ids(said)
+
+
+def _drawn(d: Diagram) -> Piece:
+    texts = " ".join(t for t in diagram_texts(d) if t)
+    return "도해", texts, diagram_values(d), set(d.sources)
+
+
+def _pieces(content: Content) -> Iterator[Piece]:
+    """함께 읽히는 글 한 덩이씩."""
     for h in content.highlights:
-        said = [h.title, *h.body]
-        yield "한눈에", " ".join(s.text for s in said), [h.figure.measure], _ids(said)
-    lead = content.lead
-    said = [lead.title, *lead.body]
-    yield "핵심 기사", " ".join(s.text for s in said), [], _ids(said)
+        yield _together("한눈에", [h.title, *h.body], [h.figure.measure])
+    if isinstance(content, WeeklyContent):
+        yield from _lead_pieces(content.lead)
+    else:
+        yield from _month_pieces(content)
+    for r in content.news:
+        yield _together("분야별 소식", [r.title, *r.body])
+
+
+def _lead_pieces(lead: LeadArticle) -> Iterator[Piece]:
+    yield _together("핵심 기사", [lead.title, *lead.body])
     note = " ".join(s.text for s in lead.figure_note)
     yield "핵심 기사의 큰 숫자", note, [lead.figure.measure], {lead.figure.item}
-    if d := lead.diagram:
-        yield "도해", " ".join(t for t in diagram_texts(d) if t), diagram_values(d), set(d.sources)
-    for r in content.news:
-        said = [r.title, *r.body]
-        yield "분야별 소식", " ".join(s.text for s in said), [], _ids(said)
+    if lead.diagram:
+        yield _drawn(lead.diagram)
+
+
+def _month_pieces(content: MonthlyContent) -> Iterator[Piece]:
+    yield _together("한 달의 흐름", content.flow.lead)
+    yield from (_together("한 달의 흐름", [x.text]) for w in content.flow.weeks for x in w.lines)
+    deep = content.deep
+    yield _together("심층 주제", [deep.title, *deep.body])
+    yield from (_together("심층 주제의 단계", [c.text]) for s in deep.stages for c in s.cases)
+    yield from map(_drawn, deep.diagrams)
+    for note in (deep.dark, *deep.notes):
+        yield _together("심층 주제의 짧은 글", [note.title, *note.body])
+    yield _together("시사점", content.insights)
+    yield from (_together("과제 제안", p.basis) for p in content.proposals)
 
 
 def _ids(said) -> set[str]:
     return {i for s in said for i in s.sources}
 
 
-def missing(content: WeeklyContent, read: Mapping[str, str]) -> list[tuple[str, str, str]]:
+def missing(content: Content, read: Mapping[str, str]) -> list[tuple[str, str, str]]:
     """집계 기간 없이 쓴 수 — [(자리, 수, 자료의 기간)]. 같은 덩이에 기간이 한 번 있으면 된다."""
     known = {i: periods_of(t) for i, t in read.items() if t}
     out: list[tuple[str, str, str]] = []

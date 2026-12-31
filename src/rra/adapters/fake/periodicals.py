@@ -44,6 +44,7 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import BeforeAfter, Diagram, Flow, FlowStep, Side
 from rra.domain.models.periodical_settings import FieldSpec, Palette
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules.periodical_compare import Fault
 from rra.domain.rules.periodical_compare_plant import is_planted
 from rra.domain.rules.periodical_layout import sentences_of
@@ -223,7 +224,8 @@ class FakePeriodicalWriter:
         self._pay(spending)
         items = list(request.items)
         if request.period.kind == "monthly":
-            return self._month(request, items)
+            made = self._month(request, items)
+            return parts.only(made, request.parts) if request.parts else made
         lead = next((i for i in items if i.id == request.lead), items[0])
         rest = [i for i in items if i is not lead]
         return WeeklyContent(
@@ -269,6 +271,7 @@ class FakePeriodicalWriter:
             ),
             deep=DeepArticle(
                 field=lead.field,
+                about=topic.title if topic else "",
                 title=_s(lead.title, lead),
                 body=_body(lead),
                 stages=[

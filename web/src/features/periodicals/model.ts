@@ -1,5 +1,5 @@
 /** 화면의 낱말과 글 합치기. 무엇이 맞고 틀린지는 서버가 정한다 — 여기서 다시 셈하지 않는다. */
-import type { About, Content, Diagram, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey } from "./api";
+import type { About, Content, Diagram, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey, Week } from "./api";
 
 export const JOB_NAME: Record<Job["kind"], string> = {
   find: "자료 찾기",
@@ -34,6 +34,12 @@ export const failuresOf = (lane: LaneResult, about: About): string[] => [
   ...new Set(lane.failed.map((f) => `${sourceName(about, f.source)} — ${WHY[f.reason]}`)),
 ];
 /** 갈래 하나의 결과 한 줄 */
+/** 월간에서 한 주의 주간호가 지금 어떤지 — 고를 때 보는 말. */
+export function weekLine(w: Week): string {
+  if (w.state === "fixed") return `주간 제${w.number}호${(w.edition ?? 1) > 1 ? `(${w.edition}판)` : ""}를 씁니다`;
+  return w.state === "draft" ? "주간호를 아직 확정하지 않았습니다" : "주간호가 없습니다";
+}
+
 export function laneLine(lane: LaneResult): string {
   const reached = lane.asked.some((s) => !lane.failed.some((f) => f.source === s));
   if (!lane.found && !reached) return "확인하지 못함";

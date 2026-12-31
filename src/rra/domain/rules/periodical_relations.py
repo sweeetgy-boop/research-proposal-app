@@ -11,8 +11,10 @@ from collections.abc import Iterator, Mapping, Sequence
 
 from rra.domain.models.periodical_content import (
     BigFigure,
+    Content,
     Highlight,
     LeadArticle,
+    MonthlyContent,
     Sentence,
     WeeklyContent,
 )
@@ -95,7 +97,34 @@ def note_tells(lead: LeadArticle) -> bool:
 _NOT_BIG = re.compile(
     r"(?:년|년도|월|일|시|분기|차|차원|단계|호선|호기|회차|번째|등급|세대|개월|년차|층)$"
 )
+# 규모도 결과도 아닌 수 — 월간의 핵심에는 크게 찍지 않는다
+_WEAK = re.compile(r"(?:년간|일간|주간|개월간|회|차례|번|가지|종)$")
 _AMOUNT = re.compile(r"[\d.,]+\s?[조억만천]*")
+
+
+def _said_amount(
+    rows: Sequence[Sentence],
+    read: Mapping[str, str],
+    out: Measure | None = None,
+    *,
+    big: bool = False,
+) -> BigFigure | None:
+    """글이 말하고 자료에도 있는, 크게 찍을 수 있는 첫 수. `out` 과 같은 수는 뺀다. `big` 이면
+    횟수·기간처럼 규모도 결과도 아닌 수를 뺀다."""
+    for s in rows:
+        for item in s.sources:
+            known = facts_in(read.get(item, ""))
+            for f in facts_in(s.text):
+                m = f.measure
+                if not m.unit or _NOT_BIG.search(m.unit) or (big and _WEAK.search(m.unit)):
+                    continue
+                if not _AMOUNT.fullmatch(m.value):
+                    continue
+                if out and out.value and same_measure(m, out):
+                    continue
+                if any(same_measure(k.measure, m) for k in known):
+                    return BigFigure(item=item, measure=m)
+    return None
 
 
 def _explained(lead: LeadArticle, read: Mapping[str, str]) -> LeadArticle:
@@ -112,15 +141,9 @@ def _explained(lead: LeadArticle, read: Mapping[str, str]) -> LeadArticle:
         if tells(s, measure):
             return lead.model_copy(update={"figure_note": plain(s)})
     for s in (*lead.figure_note, *lead.body):
-        for item in s.sources:
-            known = facts_in(read.get(item, ""))
-            for f in facts_in(s.text):
-                m = f.measure
-                if not m.unit or _NOT_BIG.search(m.unit) or not _AMOUNT.fullmatch(m.value):
-                    continue
-                if any(same_measure(k.measure, m) for k in known):
-                    big = BigFigure(item=item, measure=m, word=lead.figure.word)
-                    return lead.model_copy(update={"figure": big, "figure_note": plain(s)})
+        if big := _said_amount([s], read):
+            big = big.model_copy(update={"word": lead.figure.word})
+            return lead.model_copy(update={"figure": big, "figure_note": plain(s)})
     return lead.model_copy(update={"figure": BigFigure(), "figure_note": []})
 
 
@@ -132,15 +155,34 @@ def body_for(article: LeadArticle) -> list[Sentence]:
     return article.body[:1]
 
 
-def word_instead(content: WeeklyContent, words: Mapping[str, str]) -> WeeklyContent:
-    """글이 말하지 않는 큰 숫자는 낱말로 바꾼다. `words` 는 낱말이 없을 때 쓸 소식의 분야 이름.
-    사람이 고친 줄은 두고 본다."""
+def word_instead[C: (WeeklyContent, MonthlyContent)](
+    content: C,
+    words: Mapping[str, str],
+    read: Mapping[str, str] | None = None,
+    gone: Mapping[str, Measure] | None = None,
+) -> C:
+    """글이 말하지 않는 큰 숫자는 낱말로 바꾼다. 빈 자리는 그 줄의 글이 말하는 다른 수, 없으면
+    낱말로 채운다(`gone` 은 자료와 달라 뺀 수 — 다시 넣지 않는다). `words` 는 낱말이 없을 때 쓸
+    소식의 분야 이름. 월간에서는 횟수·기간 같은 약한 수도 빈 자리로 본다. 사람이 고친 줄은 두고
+    본다."""
+    monthly = isinstance(content, MonthlyContent)
     rows = []
     for h in content.highlights:
-        if not says_figure(h) and all(s.by == "ai" for s in (h.title, *h.body)):
+        weak = monthly and h.figure.measure.value and _WEAK.search(h.figure.measure.unit)
+        empty = weak or not (h.figure.measure.value or h.figure.word)
+        by_ai = all(s.by == "ai" for s in (h.title, *h.body))
+        out = (gone or {}).get(h.id, Measure())
+        if (
+            empty
+            and by_ai
+            and (big := _said_amount([*h.body, h.title], read or {}, out, big=monthly))
+        ):
+            h = h.model_copy(update={"figure": big})
+        elif (empty or not says_figure(h)) and by_ai:
             word = h.figure.word or next((words[i] for i in h.title.sources if i in words), "")
             if word:
-                figure = h.figure.model_copy(update={"measure": Measure(), "word": word})
+                item = h.figure.item or next(iter(h.title.sources), "")
+                figure = BigFigure(item=item, word=word)
                 h = h.model_copy(update={"figure": figure})
         rows.append(h)
     return content.model_copy(update={"highlights": rows})
@@ -175,19 +217,55 @@ def settled(content: WeeklyContent, read: Mapping[str, str]) -> WeeklyContent:
     )
 
 
-def _sentences(content: WeeklyContent) -> Iterator[tuple[str, Sentence]]:
+def month_settled(content: MonthlyContent, read: Mapping[str, str]) -> MonthlyContent:
+    """월간의 `settled` — 자료에 없는 첫머리 이음말을 뗀다."""
+
+    def loose(rows: Sequence[Sentence]) -> list[Sentence]:
+        return [_loose(s, read) for s in rows]
+
+    deep = content.deep
+    notes = [n.model_copy(update={"body": loose(n.body)}) for n in deep.notes]
+    dark = deep.dark.model_copy(update={"body": loose(deep.dark.body)})
+    parts = {"body": loose(deep.body), "dark": dark, "notes": notes}
+    return content.model_copy(
+        update={
+            "highlights": [
+                h.model_copy(update={"body": loose(h.body)}) for h in content.highlights
+            ],
+            "deep": deep.model_copy(update=parts),
+            "news": [r.model_copy(update={"body": loose(r.body)}) for r in content.news],
+            "insights": loose(content.insights),
+        }
+    )
+
+
+def _sentences(content: Content) -> Iterator[tuple[str, Sentence]]:
     for h in content.highlights:
         yield from (("한눈에", s) for s in h.body)
-    yield from (("핵심 기사", s) for s in content.lead.body)
+    if isinstance(content, MonthlyContent):
+        yield from _month_sentences(content)
+    else:
+        yield from (("핵심 기사", s) for s in content.lead.body)
     for r in content.news:
         yield from (("분야별 소식", s) for s in r.body)
+
+
+def _month_sentences(content: MonthlyContent) -> Iterator[tuple[str, Sentence]]:
+    yield from (("한 달의 흐름", s) for s in content.flow.lead)
+    yield from (("한 달의 흐름", x.text) for w in content.flow.weeks for x in w.lines)
+    deep = content.deep
+    yield from (("심층 주제", s) for s in deep.body)
+    yield from (("심층 주제의 단계", c.text) for s in deep.stages for c in s.cases)
+    for n in (deep.dark, *deep.notes):
+        yield from (("심층 주제의 짧은 글", s) for s in n.body)
+    yield from (("과제 제안", s) for p in content.proposals for s in p.basis)
 
 
 def _source(s: Sentence, read: Mapping[str, str]) -> str:
     return "\n".join(read.get(i, "") for i in s.sources)
 
 
-def unjoined(content: WeeklyContent, read: Mapping[str, str]) -> list[tuple[str, str, str]]:
+def unjoined(content: Content, read: Mapping[str, str]) -> list[tuple[str, str, str]]:
     """[(자리, 잇는 말, 문장)] — AI 가 쓴 것만."""
     return [
         (where, link, s.text)
@@ -196,7 +274,7 @@ def unjoined(content: WeeklyContent, read: Mapping[str, str]) -> list[tuple[str,
     ]
 
 
-def unattributed(content: WeeklyContent, read: Mapping[str, str]) -> list[tuple[str, str]]:
+def unattributed(content: Content, read: Mapping[str, str]) -> list[tuple[str, str]]:
     return [
         (where, s.text)
         for where, s in _sentences(content)

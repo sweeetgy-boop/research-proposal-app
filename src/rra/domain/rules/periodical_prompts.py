@@ -12,8 +12,10 @@ from rra.domain.models.periodical import FoundItem, NewsItem
 from rra.domain.models.periodical_settings import ConditionSpec, Palette, PeriodicalSettings
 from rra.domain.rules.periodical_numbers import same_measure
 from rra.domain.rules.periodical_spans import compare_order, periods_of
-from rra.domain.rules.periodical_values import plain, showable
+from rra.domain.rules.periodical_values import in_home_names, plain, showable
 from rra.domain.rules.trust import escape_untrusted
+
+_WEIGHT = ("", "한눈에 실린 소식", "그 주의 핵심 소식")
 
 
 def _doc(code: str, rows: Sequence[tuple[str, str]]) -> str:
@@ -72,11 +74,12 @@ def item_list(
         day = item.published
         when = day.value.isoformat() if day.value and day.precision == "day" else day.raw
         head = [
-            ("제목", item.title),
+            ("제목", in_home_names(item.title, cfg.home_names)),
             ("매체", item.outlet),
             ("발행일", when),
             ("갈래", lanes.get(item.lane, "")),
             ("분야", fields.get(item.field, "")),
+            ("무게", _WEIGHT[item.weight]),
         ]
         chars = cfg.ai.lead_chars if item.id in full else cfg.ai.brief_chars
         rest = [

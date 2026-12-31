@@ -591,6 +591,10 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.models.periodical_sheet", "rra.domain.rules.periodical_colors",
                   "rra.domain.rules.periodical_flow", "rra.domain.rules.periodical_items",
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
+                  "rra.domain.rules.periodical_month_fit",
+                  "rra.domain.rules.periodical_lowered",
+                  "rra.domain.rules.periodical_month_parts",
+                  "rra.domain.rules.periodical_polish",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
                   "rra.domain.rules.periodical_period", "rra.domain.rules.periodical_schedule",
                   "rra.domain.rules.periodical_text"]
@@ -709,11 +713,14 @@ name = "periodical AI rules are pure — prompts, answers and prices touch no I/
 type = "forbidden"
 source_modules = ["rra.domain.models.llm_price", "rra.domain.rules.llm_price",
                   "rra.domain.rules.periodical_answers", "rra.domain.rules.periodical_prompts",
+                  "rra.domain.rules.periodical_month_answers",
                   "rra.domain.rules.periodical_cover_prompt",
                   "rra.domain.rules.periodical_choice", "rra.domain.rules.periodical_fit",
                   "rra.domain.rules.periodical_values", "rra.domain.rules.periodical_spans",
                   "rra.domain.rules.periodical_plans",
                   "rra.domain.rules.periodical_pairs", "rra.domain.rules.periodical_days",
+                  "rra.domain.rules.periodical_changes",
+                  "rra.domain.rules.periodical_month_size",
                   "rra.domain.rules.periodical_originals",
                   "rra.domain.rules.periodical_relations"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
@@ -723,7 +730,8 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "periodical writer only writes — no store, search or picture"
 type = "forbidden"
-source_modules = ["rra.application.usecases.write_periodical", "rra.application.ports.llm_cost"]
+source_modules = ["rra.application.usecases.write_periodical",
+                  "rra.application.usecases.write_monthly", "rra.application.ports.llm_cost"]
 forbidden_modules = ["rra.application.services", "rra.application.ports.periodical_store",
                      "rra.application.ports.periodical_cover", "rra.application.ports.figures",
                      "rra.application.ports.repository", "rra.application.ports.run_store",

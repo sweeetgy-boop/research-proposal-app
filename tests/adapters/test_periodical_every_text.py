@@ -24,6 +24,7 @@ from tests.adapters.test_periodical_printer import chromium
 from tests.periodical_sample import FONTS, PAGES, content, month, month_sheet, picture, said, sheet
 
 NOT_PRINTED = {
+    "about": "심층 글을 쓸 때 고른 주제 — 견주기용",
     "id": "칸의 이름", "kind": "종류", "item": "내부 번호", "sources": "내부 번호",
     "by": "사람·AI 표시 — 저장용", "bold": "text 안의 구절", "lane": "설정의 id",
     "field": "설정의 id", "accent": "칸의 이름", "url": "링크 주소", "issue": "재료가 된 호의 id",
@@ -50,14 +51,15 @@ def _weekly(heading, diagram):
 
 def _monthly():
     made = month(4)
-    made.flow.weeks[2].lines = []
+    made.flow.weeks[2].lines = made.flow.weeks[3].lines = []
     made.flow.weeks[1].lines = [DayLine(day=date(2031, 2, 11), text=said("글", "n1"))]
     side = {"label": "이름", "measure": _measure(), "lines": ["하나", "둘"]}
     made.deep.diagrams[0].caption = "설명"
     made.deep.diagrams[1] = D.BeforeAfter(
         title="비교", caption="설명", condition="조건", before=D.Side(**side), after=D.Side(**side)
     )
-    return month_sheet(made, field_labels={"vehicle": "다", "track": "라"})
+    notes = {made.flow.weeks[3].start.isoformat(): "모으지 않음"}
+    return month_sheet(made, field_labels={"vehicle": "다", "track": "라"}, week_notes=notes)
 
 
 COMMON = {"title": "도해", "caption": "설명", "condition": "조건", "sources": ["n1"]}

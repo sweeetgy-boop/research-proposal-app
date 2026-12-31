@@ -1,10 +1,13 @@
 """정기 보고서의 예약 실행 (ADR 0147) — 차례가 되면 초안까지 만들고 알린다.
 
-자료 찾기 → (월간: 핵심·심층 고르기) → 글과 도해 → 표지 주제 후보. 걸음은 화면의 단추와 같은
-`PeriodicalDesk.do` 다. 그림을 그리거나 AI 제안을 확인하거나 확정하지 않는다.
+자료 찾기(월간은 확정한 주간호 모으기와 핵심·심층 고르기) → 글과 도해 → 표지 주제 후보.
+걸음은 화면의 단추와 같은 `PeriodicalDesk.do` 다. 그림을 그리거나 AI 제안을
+확인하거나 확정하지 않는다.
 
 - 한 번에 하나만 돈다. 차례는 시작하기 **전에** 적는다 — 중간에 꺼져도 다시 만들지 않고, 다음 실행이
   끝내지 못했다고 알린다.
+- 월간은 확정된 주간호만 쓴다. 확정되지 않은 주는 새로 찾지 않고 남겨 담당자가 고르게 하고, 확정된
+  주간호가 하나도 없으면 호만 만들어 두고 AI 를 부르지 않는다.
 - 이미 있는 호는 건드리지 않는다. 도는 중에 담당자가 고치거나 멈추면 그 자리에서 손을 뗀다.
 - 알림이 실패해도 다음 차례는 한다. 받을 직원을 읽지 못하거나 모두 지운 사번이면 관리자에게 알린다.
 - 예약 기록을 읽지 못하면 만들지 않는다(같은 호를 거듭 만들 수 있다). 관리자에게 하루 한 번 알린다.
@@ -44,10 +47,10 @@ from rra.domain.models.periodical import (
     NoticeState,
     ScheduledTry,
     TryResult,
-    WeekChoice,
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_schedule as rules
 
 logger = logging.getLogger("rra.periodical")
@@ -154,7 +157,7 @@ class ScheduledDrafts:
             result = "taken"
         except Exception as e:  # noqa: BLE001 — 어떤 까닭이든 기록하고 알린다. 글에는 내용이 있을 수 있다
             logger.error("periodical.schedule.crashed kind=%s", type(e).__name__)
-        if result not in ("existed", "taken"):
+        if result not in ("existed", "taken", "no_weeklies"):
             self._drop_empty(turn.issue)
         found = found.model_copy(
             update={
@@ -173,15 +176,14 @@ class ScheduledDrafts:
         if not new:
             return "existed"
         monthly = issue.kind == "monthly"
-        if monthly:
-            self._find_missing_weeks(issue)
-        if stopped := await self._step(name, Step("find"), spending):
+        if monthly and not desk.fixed_weeks(issue.period):
+            return "no_weeklies"
+        if stopped := await self._step(name, Step("find", leave=monthly), spending):
             return stopped
-        issue = self._mine(name)
-        if not monthly or issue.weeks:  # 주간호만 모은 달은 다시 물을 자료원이 없다
+        if not monthly:  # 월간은 주간호만 모아서 다시 물을 자료원이 없다
             if stopped := await self._ask_again(name, spending):
                 return stopped
-            issue = self._mine(name)
+        issue = self._mine(name)
         if not issue.items:
             return rules.nothing_found(issue.lanes)
         if monthly:
@@ -212,7 +214,7 @@ class ScheduledDrafts:
             if stopped := await self._step(issue_id, Step("find"), spending):
                 return stopped
             issue = self._mine(issue_id)
-            if issue.kind == "weekly" and issue.items:  # 새로 온 것까지 놓고 기본 선택을 다시 한다
+            if issue.items:  # 새로 온 것까지 놓고 기본 선택을 다시 한다
                 self.desk.pick(
                     flow.SCHEDULE_OWNER,
                     issue_id,
@@ -221,13 +223,6 @@ class ScheduledDrafts:
                     lead="",
                 )
         return None
-
-    def _find_missing_weeks(self, issue: Issue) -> None:
-        """확정한 주간호가 없는 주는 그 주의 자료를 새로 찾게 한다. 하나도 없으면 모든 주다."""
-        weeks = [WeekChoice(start=w.start, choice="find") for w in self.desk.week_choices(issue)]
-        self.desk.choose_weeks(
-            flow.SCHEDULE_OWNER, issue.id, base_version=issue.version, weeks=weeks
-        )
 
     def _mine(self, issue_id: str) -> Issue:
         issue = self.desk.get(issue_id)
@@ -341,7 +336,8 @@ class ScheduledDrafts:
         note = Notification(
             audience="admin",
             kind="system",
-            title=rules.inbox_title(found.result) + (rules.NO_WATCHERS_READ if unread else ""),
+            title=rules.inbox_title(found.result, self._unwritten(found))
+            + (rules.NO_WATCHERS_READ if unread else ""),
             link=rules.link(found.issue, found.issue in self.desk.store.ids()),
             letter=letter,
         )
@@ -353,6 +349,16 @@ class ScheduledDrafts:
                 note.model_copy(update={**to, "inbox_only": state == "mailed"}), state
             )
         return notices
+
+    def _unwritten(self, found: ScheduledTry) -> str:
+        """비용 상한에 닿은 월간에서 글이 없는 묶음."""
+        if found.result != "cost_cap":
+            return ""
+        try:
+            return parts.unwritten(self.desk.get(found.issue).content)
+        except Exception as e:  # noqa: BLE001 — 호를 읽지 못해도 알림은 보낸다
+            logger.warning("periodical.schedule.unread kind=%s", type(e).__name__)
+            return ""
 
     def _receivers(self, before: dict[str, NoticeState]) -> tuple[dict[str, NoticeState], bool]:
         """초안 알림을 켰고 지금도 등록된 직원, 그리고 읽지 못했는가. 비면 관리자에게 간다.

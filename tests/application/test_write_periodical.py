@@ -426,9 +426,7 @@ async def test_an_answer_with_broken_letters_is_asked_again():
 )
 async def test_the_lead_is_asked_for_the_sentences_in_the_settings(low, high, words):
     size = CFG.weekly.lead_sentences.model_copy(update={"min": low, "max": high})
-    cfg = CFG.model_copy(
-        update={"weekly": CFG.weekly.model_copy(update={"lead_sentences": size})}
-    )
+    cfg = CFG.model_copy(update={"weekly": CFG.weekly.model_copy(update={"lead_sentences": size})})
     llm = ScriptedLLM(PAGE, LEAD)
     await writer(llm, cfg).write(WriteRequest(WEEK, ITEMS), spending=Spending())
     assert words in llm.prompts[1] and "문장\n" not in llm.prompts[0].split("[소식]")[0]

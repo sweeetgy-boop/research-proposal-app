@@ -3,23 +3,35 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from rra.domain.models.periodical import DEFAULT_COVER, Cover, Issue, NewsItem, Overflow, Problem
+from rra.domain.models.periodical import (
+    DEFAULT_COVER,
+    Cover,
+    Issue,
+    NewsItem,
+    NotAName,
+    Overflow,
+    Problem,
+    SeenName,
+)
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
+from rra.domain.models.periodical_diagram import Bars
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_drawing as drawing
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_month_parts as month_parts
+from rra.domain.rules import periodical_polish as polish
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
-from rra.domain.rules.periodical_names import people
 
 Action = Literal["see_fixed", "see_draft", "make"]
 _ALLOWED: dict[Action, tuple[str, ...]] = {
@@ -34,6 +46,16 @@ NOT_FIXED = "아직 확정하지 않은 호입니다."
 NO_PICKS = "먼저 소식을 골라 주십시오."
 UNKNOWN_PICK = "이 호에 없는 소식입니다. 화면을 새로 고쳐 주십시오."
 NO_TOPIC = "먼저 표지 주제를 골라 주십시오."
+OTHER_TOPIC = (
+    "심층 글이 고른 주제와 다릅니다. [모자란 묶음만 이어 쓰기]로 심층 주제를 새로 쓰거나 전에 쓴 "
+    "주제를 다시 골라 주십시오."
+)
+NOT_COMPARED = "원문과 견주지 않았습니다. 수와 까닭이 자료와 맞는지 직접 확인해 주십시오."
+COPIED = "저장된 요약과 거의 같은 글이 있습니다. 월간의 말로 다시 써 주십시오: {where}"
+NOT_BARS = (
+    "{at}: 단위가 다르거나 한 수로 볼 수 없는 값이 있어 막대가 그려지지 않습니다. 값을 맞추거나 "
+    "다른 꼴의 도해로 바꿔 주십시오."
+)
 NO_PICTURES_LEFT = (
     "이 호에서 그릴 수 있는 {max}장을 모두 그렸습니다. 그린 그림이나 기본 표지를 골라 주십시오."
 )
@@ -67,7 +89,7 @@ def steps(issue: Issue) -> list[Step]:
     names = [(k, _MONTHLY.get(k, x) if issue.kind == "monthly" else x) for k, x in _STEPS]
     done = {
         "period": True,
-        "find": bool(issue.found_at),
+        "find": bool(issue.found_at) and not month.waiting(issue),
         "pick": bool(plan and plan.picks and plan.topic)
         if issue.kind == "monthly"
         else bool(issue.picks),
@@ -172,6 +194,8 @@ def text_problems(issue: Issue) -> list[Problem]:
         for slot, note in layout.notes_of(deep):
             if slot != "deep.dark" or note.title.text or note.body:
                 out.need(slot, note.title.text and note.body)
+        if month_parts.other_topic(content, issue.plan):
+            out.add("other_topic", "deep.title", OTHER_TOPIC)
         for p in content.proposals:
             out.need(f"proposals.{p.id}", p.title and p.basis and p.work and p.use)
     for row in content.news:
@@ -198,12 +222,16 @@ def fix_problems(
     ]
     if isinstance(issue.content, MonthlyContent):
         names = layout.slots(issue.content)
-        for slot, text in month.misplaced(issue.content, issue, base.items):
+        for slot, text in month.misplaced(
+            issue.content, issue, base.items, month.event_days(issue.content)
+        ):
             told = texts.problem("week", slot, text)
             out.append(told.model_copy(update={"label": names.get(slot, "한 달의 흐름")}))
-    out += title_problems(issue) + compare.problems(issue, base, cfg)
+    out += name_problems(issue) + compare.problems(issue, base, cfg)
     if not issue.picks:
         out.insert(0, Problem(code="no_picks", text=NO_PICKS))
+    if text := month.waiting_text(issue):
+        out.insert(0, Problem(code="weeks", text=text))
     if not issue.cover.image:
         text = "표지 그림을 고르지 않았습니다. 기본 표지를 골라도 됩니다."
         out.append(Problem(code="no_cover", slot="cover.image", label="표지 그림", text=text))
@@ -225,17 +253,52 @@ def title_suggested(cover: Cover) -> bool:
     )
 
 
-def title_problems(issue: Issue) -> list[Problem]:
-    """마지막 쪽에 찍힐 출처 제목의 사람 이름 — 자리는 `items.<번호>`."""
+def _suspects(issue: Issue) -> Iterator[tuple[str, str, list[SeenName]]]:
+    """(자리, 글, 사람 이름으로 보이는 말) — 종이에 찍히는 글과 마지막 쪽의 출처 줄 모두. 직접 넣은
+    기사는 고르기만 했어도 본다. 출처의 자리는 `items.<번호>`."""
     printed = texts.cited_items(issue.content) & set(issue.picks)
-    return [
-        texts.problem("item_title", f"items.{i.id}", i.title, found=", ".join(names)).model_copy(
-            update={"label": "출처 제목"}
-        )
+    rows = texts.every_text(issue.content, issue.cover)
+    rows += [
+        (f"items.{i.id}", text)
         for i in issue.items
-        if (i.id in printed or i.origin == "entered" and i.id in issue.picks)
-        and (names := people(i.title))
+        if i.id in printed or i.origin == "entered" and i.id in issue.picks
+        for text in (i.title, i.outlet)
     ]
+    for slot, text in rows:
+        if seen := texts.seen_names(slot, text):
+            yield slot, text, seen
+
+
+def name_problems(issue: Issue) -> list[Problem]:
+    """사람 이름으로 보이는데 담당자가 확인하지 않은 말 — 하나라도 있으면 확정할 수 없다."""
+    out = []
+    for slot, text, seen in _suspects(issue):
+        if names := [n for n in seen if n.key not in issue.cleared]:
+            found = ", ".join(dict.fromkeys(n.word for n in names))
+            told = texts.problem("item_title" if slot.startswith("items.") else "name", slot, text,
+                                 found=found)  # fmt: skip
+            out.append(told.model_copy(update={"names": names, "label": layout.place(issue, slot)}))
+    return out
+
+
+def cleared_names(issue: Issue) -> list[tuple[str, SeenName]]:
+    """이름이 아니라고 확인한 말 가운데 지금 글에 있는 것 — (자리의 이름, 말)."""
+    return [
+        (layout.place(issue, slot), n)
+        for slot, _, seen in _suspects(issue)
+        for n in seen
+        if n.key in issue.cleared
+    ]
+
+
+def with_name(issue: Issue, key: str, checked: bool, by: str, at: str) -> Issue | None:
+    """이름이 아니라고 확인하거나 그 확인을 되돌린다. 지금 글에 없는 말이면 None."""
+    found = next(((slot, n) for slot, _, s in _suspects(issue) for n in s if n.key == key), None)
+    if found is None or checked == (key in issue.cleared):
+        return None
+    slot, seen = found
+    row = NotAName(**seen.model_dump(), slot=slot, checked=checked, by=by, at=at)
+    return issue.model_copy(update={"not_names": [*issue.not_names, row]})
 
 
 def nearly_empty(content: Content | None) -> bool:
@@ -273,6 +336,10 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
             out.append("시사점이 없습니다.")
         if not content.proposals:
             out.append("과제 제안이 없습니다.")
+        if (n := len(content.proposals)) > cfg.monthly.proposals:
+            out.append(
+                f"과제 제안이 {cfg.monthly.proposals}건보다 많은 {n}건입니다. 줄여 주십시오."
+            )
         if not content.flow.lead:
             empty.append("한 달의 흐름의 첫 글")
         empty += [f"{s.name}의 설명" for s in deep.stages if s.name and not s.note]
@@ -290,6 +357,9 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     refilled = month.refilled(issue) if issue.kind == "monthly" else ""
     out = [refilled] if refilled else []
     content = issue.content
+    if gone := month_parts.unwritten(content):
+        out.append(gone)
+    out += [f"그 주의 핵심 소식 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:
         out += thin(content, cfg)
     names = layout.slots(content) if content is not None else {}
@@ -315,6 +385,14 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):
             out.append(cfg.wording.no_limits)
+        if copied := polish.copied(content, picked(issue), cfg.monthly.copied_ratio):
+            where = ", ".join(dict.fromkeys(names.get(slot, "그 밖의 글") for slot in copied))
+            out.append(COPIED.format(where=where))
+    out += [
+        NOT_BARS.format(at=names[slot])
+        for slot, d in layout.diagrams_of(content)
+        if isinstance(d, Bars) and not drawing.drawable(d)
+    ]
     bare = [i for i in picked(issue) if not i.summary]
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
@@ -411,5 +489,7 @@ def confirmed(issue: Issue, slot: str, checked: bool) -> Content | None:
     if isinstance(content, WeeklyContent):
         lead = content.lead.model_copy(update={"meaning": done})
         return content.model_copy(update={"lead": lead})
+    if slot == "insights":
+        return content.model_copy(update={"insights_checked": checked})
     rows = [done if p.id == found.id else p for p in content.proposals]
     return content.model_copy(update={"proposals": rows})

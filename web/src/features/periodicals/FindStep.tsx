@@ -14,11 +14,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { codeOf, problemText, useAsOf, useDropItem, useKeepWeeks, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
-import { enteredId, failuresOf, laneLine, labelOf } from "./model";
+import { enteredId, failuresOf, laneLine, labelOf, weekLine } from "./model";
 import { Refused } from "./Unsaved";
 
 function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
@@ -34,22 +34,26 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
       <h3 className="font-bold">이 달의 주간호</h3>
       {missing.length > 0 && (
         <p className="text-sm">
-          확정한 주간호가 없는 주가 {missing.length}개 있습니다. 주마다 어떻게 할지 골라 주십시오.
+          아직 확정되지 않은 주가 {missing.length}개 있습니다. 주마다 자료를 새로 찾을지, 빼고 진행할지 골라 주십시오. 주간호를 확정하면 그 호를 씁니다.
         </p>
       )}
       <ul className="divide-y rounded-lg border" aria-label="이 달의 주">
         {issue.weeks.map((w) => (
           <li key={w.start} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-            <span className="font-medium">{w.label}</span>
+            <span className="min-w-0">
+              <span className="font-medium">{w.label}</span>
+              {!w.issue && <span className="block text-muted-foreground">{weekLine(w)}</span>}
+            </span>
             {w.issue ? (
-              <Badge variant="success">주간 제{w.number}호를 씁니다</Badge>
+              <Badge variant="success">{weekLine(w)}</Badge>
             ) : (
               <fieldset className="flex flex-wrap gap-x-4 gap-y-1" disabled={busy}>
                 <legend className="sr-only">{w.label} 정하기</legend>
+                {!shown(w) && <Badge variant="warning">아직 확정되지 않은 주</Badge>}
                 {(["find", "skip"] as const).map((c) => (
                   <label key={c} className="flex min-h-8 items-center gap-1.5">
                     <input type="radio" name={`week-${w.start}`} className="size-4 accent-primary" checked={shown(w) === c} onChange={() => choose(w.start, c)} />
-                    {c === "find" ? "자료를 새로 찾기" : "비워 두기"}
+                    {c === "find" ? "자료를 새로 찾기" : "빼고 진행"}
                   </label>
                 ))}
               </fieldset>
@@ -57,6 +61,32 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
           </li>
         ))}
       </ul>
+      <Refused error={save.error} />
+    </Card>
+  );
+}
+
+/** 끝나지 않은 달에 만든 호 — 언제까지의 자료인지 */
+function AsOf({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
+  const save = useAsOf(issue.id);
+  if (!issue.as_of) return null;
+  const locked = busy || save.isPending;
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-bold">{issue.as_of}</h3>
+      <p className="text-sm">
+        달이 끝나기 전에 만든 호라 표지와 마지막 쪽에 이 때를 적습니다. {issue.over ? "자료를 다시 찾으면 빠진 날이 채워지고 이 표시는 지워집니다." : "자료를 다시 찾으면 그때로 바뀝니다. 달이 끝난 뒤에 지울 수 있습니다."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={locked} onClick={() => save.mutate({ base_version: issue.version, on: true })}>
+          지금 기준으로 바꾸기
+        </Button>
+        {issue.over && (
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => save.mutate({ base_version: issue.version, on: false })}>
+            기준 시각 지우기
+          </Button>
+        )}
+      </div>
       <Refused error={save.error} />
     </Card>
   );
@@ -188,17 +218,48 @@ function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy:
   );
 }
 
+/** 재료로 쓴 뒤에 바뀐 주간호 — 다시 모으거나, 그때의 판 그대로 두기를 고른다 */
+function ChangedWeeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
+  const keep = useKeepWeeks(issue.id);
+  const nameOf = (id: string) => issue.weeks.find((w) => w.issue === id)?.label ?? id;
+  const rows = issue.made_from.filter((m) => m.changed || m.kept);
+  if (!rows.length) return null;
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-bold">모은 뒤에 바뀐 주간호</h3>
+      <p className="text-sm text-muted-foreground">바뀐 내용을 쓰려면 아래 [다시 찾기]로 다시 모으고 글을 새로 쓰십시오. 그대로 두면 모을 때의 판으로 남습니다.</p>
+      <ul className="divide-y" aria-label="바뀐 주간호">
+        {rows.map((m) => (
+          <li key={m.issue} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span>
+              {nameOf(m.issue)} — {m.edition}판으로 모음. {m.changed ? `${m.changed}.` : "그대로 두기로 했습니다."}
+            </span>
+            {m.changed && (
+              <Button size="sm" variant="outline" aria-label={`그대로 두기 — ${nameOf(m.issue)}`} disabled={busy || keep.isPending} onClick={() => keep.mutate({ base_version: issue.version, issues: [m.issue] })}>
+                그대로 두기
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <Refused error={keep.error} />
+    </Card>
+  );
+}
+
 export function FindStep(props: StepProps) {
   const { issue, about, busy, goTo } = props;
   const find = useJobAction(issue.id);
   const monthly = issue.kind === "monthly";
-  const looked = issue.steps.some((s) => s.key === "find" && s.state === "done");
+  const looked = issue.steps.some((s) => s.key === "find" && s.state === "done") || issue.made_from.length > 0;
   const undecided = issue.weeks.some((w) => !w.issue && !w.choice);
   const failed = [...new Set(issue.lanes.flatMap((l) => failuresOf(l, about)))];
   const off = about.sources.filter((s) => !s.enabled);
   return (
     <div className="space-y-4">
+      <AsOf issue={issue} busy={busy} />
       {monthly && <Weeks issue={issue} busy={busy} />}
+      {monthly && <ChangedWeeks issue={issue} busy={busy} />}
       <Card className="space-y-3 p-4">
         <h3 className="font-bold">{monthly ? "소식 모으기" : "이 주의 소식 찾기"}</h3>
         <div className="flex flex-wrap items-center gap-2">

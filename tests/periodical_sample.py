@@ -41,6 +41,7 @@ from rra.domain.models.periodical_diagram import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetSource
+from rra.domain.rules.periodical_period import period_of, weeks_of
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 FONTS = PeriodicalFonts(CONFIG / "periodicals/fonts")
@@ -127,14 +128,13 @@ def sheet(**changes: object) -> PeriodicalSheet:
 
 
 def month(weeks: int = 5, **changes: object) -> MonthlyContent:
-    """2031년 1월호(다섯 주) 또는 2월호(네 주)."""
-    first = date(2030, 12, 30) if weeks == 5 else date(2031, 2, 3)
+    """2031년 1월호(다섯 주), 2027년 2월호(네 주), 2031년 3월호(여섯 주)."""
+    day = {4: date(2027, 2, 1), 5: date(2031, 1, 1), 6: date(2031, 3, 1)}[weeks]
     flow = []
-    for n in range(weeks):
-        start = first + timedelta(days=7 * n)
-        lines = [DayLine(day=start + timedelta(days=d), strong=not d,
+    for n, week in enumerate(weeks_of(period_of("monthly", day))):
+        lines = [DayLine(day=min(week.start + timedelta(days=d), week.end), strong=not d,
                          text=said(f"지어낸 소식 {n}-{d}", "n1")) for d in range(4)]  # fmt: skip
-        flow.append(WeekRow(start=start, end=start + timedelta(days=6), lines=lines))
+        flow.append(WeekRow(start=week.start, end=week.end, lines=lines))
     stages = [
         Stage(id=f"s{n}", name=f"단계 {n}", note="지어낸 설명", cases=[
             StageCase(name="가상 사례", text=said("지어낸 시험이다.", "n1")) for _ in range(3)
