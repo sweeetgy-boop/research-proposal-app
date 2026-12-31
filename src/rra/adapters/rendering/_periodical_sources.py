@@ -12,9 +12,10 @@ from collections.abc import Sequence
 
 from rra.adapters.rendering._periodical_fonts import PeriodicalFonts
 
-_VAR = re.compile(r"--(source-[a-z-]+|reading-[a-z-]+):\s*([\d.]+)px")
+_VAR = re.compile(r"--((?:source|reading|list|roomy|tight)-[a-z-]+):\s*([\d.]+)px")
 _HANGUL = re.compile("[가-힣]")
 MOST = 2  # 한 건의 줄
+_FORM = ("head", "size", "line", "pad", "rest", "note-size", "note-wide", "note-line")
 
 
 class SourceLines:
@@ -49,6 +50,31 @@ class SourceLines:
             if self._lines(short) <= most:
                 return short
         return text
+
+    def _high(self, form: str, texts: Sequence[str], notes: str) -> float:
+        """분야마다 한 쪽인 호의 출처 쪽 — 제목 아래에서 이 글들이 차지하는 높이."""
+        px = {k: self._px[f"{form}-{k}"] for k in _FORM}
+        rows = sum(self._count(t, px["size"], self._px["list-wide"]) for t in texts)
+        high = px["head"] + rows * px["line"] + len(texts) * (2 * px["pad"] + 1) + 1
+        if notes:
+            high += px["rest"]
+            high += self._count(notes, px["note-size"], px["note-wide"]) * px["note-line"]
+        return high
+
+    def split(self, texts: Sequence[str], notes: str) -> tuple[str, list[int]]:
+        """(모양, 쪽마다의 건수). 견본처럼 몇 건이면 넉넉하게(roomy), 많으면 촘촘하게(tight) 한 쪽에
+        적는다. 그래도 넘칠 때만 두 쪽으로 나누고 안내는 뒤쪽에 둔다. 제목은 줄이지 않는다."""
+        room = self._px["list-room"]
+        for form in ("roomy", "tight"):
+            if self._high(form, texts, notes) <= room:
+                return form, [len(texts)]
+        for form in ("roomy", "tight"):
+            first = len(texts) - 1
+            while first > 1 and self._high(form, texts[:first], "") > room:
+                first -= 1
+            if self._high(form, texts[first:], notes) <= room:
+                break
+        return form, [first, len(texts) - first]
 
     def fitted(self, texts: Sequence[str], notes: str) -> list[str]:
         px = self._px

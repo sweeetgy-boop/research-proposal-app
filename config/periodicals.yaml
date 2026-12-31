@@ -305,6 +305,7 @@ palettes:
     soft: '#D3D6DB'
     on_dark: '#FFFFFF'
     dark_accent: '#F2A65A'
+    calm: '#A9B6C6'
   - id: teal
     label: 청록·주홍
     paper: '#FAFAF7'
@@ -321,6 +322,7 @@ palettes:
     soft: '#D5DCDA'
     on_dark: '#FFFFFF'
     dark_accent: '#FF9A5B'
+    calm: '#9DB3AE'
   - id: violet
     label: 보라·황금
     paper: '#F9F8FB'

@@ -13,6 +13,8 @@ from rra.domain.models.periodical_content import (
     DeepArticle,
     Highlight,
     NewsRow,
+    PastNews,
+    SeenElsewhere,
     Sentence,
     WeekRow,
 )
@@ -29,6 +31,9 @@ _COUNT = ("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟"
 NEWS = "분야별 소식"
 SOURCES = "출처"
 AI_TAG = "AI 제안"
+PAST, PAST_TAG = "최근 소식", "지난 소식"
+AHEAD = "앞으로 볼 일정"
+ELSEWHERE = {"lead": LEAD, "deep": DEEP}
 
 
 @dataclass(frozen=True)
@@ -78,14 +83,14 @@ def mark(sheet: PeriodicalSheet, sources: Sequence[str]) -> str:
     return f"[{', '.join(map(str, numbers))}]" if numbers else ""
 
 
-def figure(f: BigFigure) -> tuple[str, str]:
+def figure(f: BigFigure, *, apart: bool = False) -> tuple[str, str]:
     """(큰 글, 단위). 값이 없으면 짧은 낱말. "2.5조 원" 의 '조' 는 단위와 함께 작게 — 크게 두면
-    한눈에의 숫자 칸을 넘는다."""
+    한눈에의 숫자 칸을 넘는다. `apart` 는 "억 원" 처럼 띄운다."""
     value, unit = f.measure.value, f.measure.unit
     if not value:
         return f.word, ""
     if m := _MAGNITUDE.fullmatch(value):
-        return m[1], f"{m[2]}{unit}"
+        return m[1], f"{m[2]}{' ' if apart else ''}{unit}".strip()
     return value, unit
 
 
@@ -151,6 +156,24 @@ def lane(sheet: PeriodicalSheet, row: NewsRow) -> str:
 
 def meaning_heading(sheet: PeriodicalSheet, p: AiProposal) -> str:
     return p.heading or sheet.meaning_heading
+
+
+def see(sheet: PeriodicalSheet, e: SeenElsewhere) -> str:
+    """다른 쪽에 쓴 소식이 있는 곳 — "핵심 기사 → 3쪽"."""
+    return f"{ELSEWHERE[e.where]} → {sheet.see.get(e.where, '')}쪽"
+
+
+def related(sheet: PeriodicalSheet, sources: Sequence[str]) -> str:
+    """제목 아래의 "관련: 차량" — 처음 나온 소식의 것."""
+    found = next((sheet.related[i] for i in sources if sheet.related.get(i)), "")
+    return f"관련: {found}" if found else ""
+
+
+def past_source(p: PastNews) -> str:
+    """지난 소식의 출처 — 매체, 원래 날짜, 실렸던 호. 이번 호의 번호를 달지 않는다."""
+    day = f"{p.published.year}. {p.published.month}. {p.published.day}." if p.published else ""
+    shown = f"{p.issue_label}에 실림" if p.issue_label else ""
+    return " · ".join(x for x in (p.outlet, day, shown) if x)
 
 
 def running(sheet: PeriodicalSheet) -> str:
