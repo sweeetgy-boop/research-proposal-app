@@ -108,6 +108,10 @@ class WritePeriodical:
         v = self._voices
         return await self._ask(v.write, v.field_prompt, prompt, read, spending, look)
 
+    async def ask(self, llm, system, prompt, read, spending, look=None):
+        """묻고, 형식이 틀리거나 빠진 것이 있으면 한 번 더 묻는다 — 연구 후보도 이 길을 쓴다."""
+        return await self._ask(llm, system, prompt, read, spending, look)
+
     async def summarize(
         self,
         items: Sequence[FoundItem],

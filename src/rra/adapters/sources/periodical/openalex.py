@@ -97,7 +97,7 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
             text=cut(without_notice(doc.abstract or ""), self.options.text_chars),
         )
 
-    async def _json(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def ask(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         if self._key is not None:
             params = {**params, "api_key": self._key.get_secret_value()}
         return await self.json(url, params)
@@ -138,7 +138,7 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
             }
             if by_word:  # 상한에 닿아도 관련 낮은 것부터 빠지게. 검색어가 있을 때만 되는 정렬이다
                 params["sort"] = "relevance_score:desc"
-            data = await self._json(API, params)
+            data = await self.ask(API, params)
             rows, meta = data.get("results"), data.get("meta")
             count = meta.get("count") if isinstance(meta, dict) else None
             if not isinstance(rows, list) or not isinstance(count, int) or (count and not rows):
@@ -166,5 +166,5 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
             target = f"{API}/{m[1]}"
         else:
             return ""
-        item = self.normalize(self.lanes[0], await self._json(target, {"select": SELECT}))
+        item = self.normalize(self.lanes[0], await self.ask(target, {"select": SELECT}))
         return item.text if item else ""

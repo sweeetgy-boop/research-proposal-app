@@ -199,6 +199,8 @@ class ScheduledDrafts:
         for step in ("write", "topics"):
             if stopped := await self._step(name, Step(step), spending):
                 return stopped
+        if self.desk.has_studies(self.desk.get(name)):  # 고르기는 담당자가 한다
+            await self._step(name, Step("studies"), spending)  # 못 찾아도 초안은 만든 것이다
         return "made"
 
     async def _ask_again(self, issue_id: str, spending: Spending) -> TryResult | None:

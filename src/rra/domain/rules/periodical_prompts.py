@@ -36,6 +36,35 @@ def found_list(items: Sequence[FoundItem], chars: int) -> str:
     )
 
 
+def main_news(code: str, title: str, body: str) -> str:
+    """연구를 견줄 대표 소식 — 쪽에 실린 글."""
+    return _doc(code, [("제목", title), ("글", body)])
+
+
+def news_texts(items: Sequence[NewsItem], texts: Mapping[str, str], chars: int) -> str:
+    return "\n\n".join(
+        _doc(i.id, [("제목", i.title), ("글", plain((texts.get(i.id) or i.summary)[:chars]))])
+        for i in items
+    )
+
+
+_KINDS = {"paper": "논문", "project": "국가 과제", "patent": "특허"}
+
+
+def study_list(rows: Sequence[tuple[str, NewsItem, str]], chars: int) -> str:
+    """(번호, 자료, 초록) — 종류와 과제의 연구기간을 함께 보인다."""
+    out = []
+    for code, item, text in rows:
+        study = item.study
+        kind = _KINDS.get(study.kind, "") if study else ""
+        if study and study.kind == "patent":
+            kind += "(등록)" if study.status == "registered" else "(공개, 등록 아님)"
+        ends = [d.isoformat() for d in (study.started, study.ended) if d] if study else []
+        said = [("종류", kind), ("제목", item.title), ("연구기간", " ~ ".join(ends))]
+        out.append(_doc(code, [*said, ("초록", plain(text[:chars]))]))
+    return "\n\n".join(out)
+
+
 def fact_code(item: str, n: int) -> str:
     return f"{item}.f{n}"
 

@@ -403,3 +403,27 @@ def test_a_draft_is_kept_aside_before_it_is_replaced(store):
     with pytest.raises(PeriodicalNotFound):
         store.draft(W1, second.version)
     assert store.ids() == [W1]
+
+
+def test_the_work_beside_an_issue_is_kept_apart(store):
+    from rra.domain.models.periodical_studies import Seat, StudyWork
+
+    with pytest.raises(PeriodicalNotFound):
+        store.work(W1)
+    i, _ = store.create(week())
+    assert store.work(W1) == StudyWork()
+    work = StudyWork(next_candidate=3, seats=[Seat(slot="lead.research", found=2)])
+    store.save_work(W1, work)
+    assert store.work(W1) == work and store.get(W1) == i  # 호는 그대로다
+
+
+def test_a_job_the_older_app_does_not_know_never_hides_the_issue(store, tmp_path):
+    store.create(week())
+    store.save_job(W1, PeriodicalJob(id="a" * 16, kind="find", status="done"))
+    store.save_job(W1, PeriodicalJob(id="b" * 16, kind="studies", status="done"))
+    assert store.job(W1).kind == "studies"
+    kept = tmp_path / "p" / W1 / "job.json"
+    if kept.exists():  # 앞 버전의 앱은 이 파일만 읽는다
+        assert json.loads(kept.read_text("utf-8"))["kind"] == "find"
+    store.save_job(W1, PeriodicalJob(id="c" * 16, kind="write", status="done"))
+    assert store.job(W1).kind == "write"

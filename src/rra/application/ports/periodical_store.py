@@ -17,6 +17,7 @@ from typing import Protocol, runtime_checkable
 
 from rra.application.ports.run_store import RunClaim
 from rra.domain.models.periodical import Issue, IssueKind, PeriodicalJob
+from rra.domain.models.periodical_studies import StudyWork
 
 
 class PeriodicalNotFound(LookupError):
@@ -91,6 +92,14 @@ class PeriodicalStorePort(Protocol):
     def job(self, issue_id: str) -> PeriodicalJob | None: ...
 
     def save_job(self, issue_id: str, job: PeriodicalJob) -> None: ...
+
+    def work(self, issue_id: str) -> StudyWork:
+        """연구 후보를 두는 작업 자리. 없으면 빈 것."""
+        ...
+
+    def save_work(self, issue_id: str, work: StudyWork) -> None:
+        """부르는 쪽이 `claim` 을 쥐고 있어야 한다."""
+        ...
 
     def claim(self, issue_id: str) -> RunClaim | None:
         """그 호에서 도는 일은 하나. None 이면 다른 프로세스를 포함해 누군가 하고 있다. 잡은 쪽이

@@ -35,6 +35,14 @@ field_pages:
   picks: 3      # 기본 선택에서 분야마다 먼저 채우는 건수
   sources: 36   # 월간 한 호의 소식 출처(분야 쪽을 AI 가 쓸 때)
 
+# 연구 칸의 후보(research 를 켰을 때, ADR 0152). 앱은 찾아서 까닭과 함께 보이고, 싣는 것은 담당자가 고른다
+studies:
+  sources: [openalex, scienceon, ntis, kipris]   # 해외·국내 논문 / 국내 논문 / 국가 과제 / 특허
+  per_side: 2     # 월간 한 칸에 해외 2건, 국내 2건
+  weekly: 3       # 주간 한 칸에
+  offered: 5      # 해외·국내마다 담당자에게 보이는 후보
+  judged: 8       # 해외·국내마다 AI 가 같은 기술인지 보는 후보 — 늘리면 비용이 는다
+
 # 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
 home_names:
   Seoul: 서울 지하철

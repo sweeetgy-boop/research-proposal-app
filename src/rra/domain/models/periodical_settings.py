@@ -328,6 +328,27 @@ class PeriodicalCompareSettings(_Config):
     source_chars: int = Field(default=8_000, ge=1_000)  # 자료 하나의 글 — 넘치면 문단을 고른다
 
 
+class StudySettings(_Config):
+    """연구 칸의 후보 (ADR 0152)."""
+
+    sources: tuple[Literal["openalex", "scienceon", "ntis", "kipris"], ...] = (
+        "openalex",
+        "scienceon",
+        "ntis",
+        "kipris",
+    )
+    per_side: int = Field(default=2, ge=1, le=2)  # 월간 한 칸에 해외·국내마다 싣는 수
+    weekly: int = Field(default=3, ge=2, le=4)  # 주간 한 칸에 싣는 수
+    offered: int = Field(default=5, ge=3, le=8)  # 해외·국내마다 담당자에게 보이는 후보
+    judged: int = Field(default=8, ge=3, le=20)  # 해외·국내마다 AI 가 관련성을 보는 후보
+    per_source: int = Field(default=40, ge=5, le=100)  # 자료원 하나에서 받는 수
+    seconds: float = Field(default=60, gt=0, le=300)  # 자리 하나에서 자료원을 기다리는 시간
+    abstract_chars: int = Field(default=2500, ge=300, le=8000)  # AI 에게 보이는 초록
+    title_chars: int = Field(default=24, ge=10, le=60)
+    body_chars: int = Field(default=120, ge=40, le=400)
+    implied: int = Field(default=5, ge=2, le=8)  # 시사점 후보
+
+
 class PeriodicalSettings(_Config):
     enabled: bool = False
     staff_sees_draft: bool = False  # 직원이 확정 전 초안의 쪽을 읽는가
@@ -335,6 +356,7 @@ class PeriodicalSettings(_Config):
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
+    studies: StudySettings = Field(default_factory=StudySettings)
     field_pages: FieldPagesSettings = FieldPagesSettings()
     # 정식 이름 → 쓰지 않는 줄임말
     proper_names: dict[str, tuple[str, ...]] = Field(default_factory=dict)

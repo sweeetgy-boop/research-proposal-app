@@ -31,10 +31,11 @@ def build(parts):
         logger.warning("periodicals.not_ready part=writer")
         return None
     pages, printer, hwpx = outer.printing(parts, cfg)
+    store, sources = _store(parts), outer.sources(parts, cfg)
     return PeriodicalDesk(
         settings=cfg,
-        store=_store(parts),
-        sources=outer.sources(parts, cfg),
+        store=store,
+        sources=sources,
         writer=writer,
         painter=outer.painter(parts, cfg, covers),
         pages=pages,
@@ -46,6 +47,7 @@ def build(parts):
         today=system.korea_today,  # 기간이 끝났는지는 한국 날짜로 본다
         new_token=parts.new_token,
         comparer=outer.comparer(parts, cfg),
+        studies=outer.studies(parts, cfg, store, sources, writer),
     )
 
 

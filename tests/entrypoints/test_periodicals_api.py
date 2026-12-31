@@ -327,9 +327,10 @@ def body_for(tail: str) -> dict:
         "/proposals": {"slot": "lead.meaning", "checked": True},
         "/notify": {"on": True},
         "/compared": {"keys": ["0" * 16], "checked": True},
+        "/studies": {"slot": "lead.research", "picks": []},
     }
     plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
-    plain = (*plain, "/stop", "/check", "/notify")
+    plain = (*plain, "/stop", "/check", "/notify", "/studies", "/ai/studies", "/ai/study-text")
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -338,7 +339,7 @@ async def test_every_write_is_refused_to_everyone_but_the_admin(app, login):
     async with client_for(app) as c, client_for(app) as anon:
         g = await login(c)
         found = writes(app)
-        assert len(found) == 28
+        assert len(found) == 31
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -358,7 +359,10 @@ def test_calls_that_ask_ai_are_under_ai(app):
 
     assert "periodicals" in FEATURE_PREFIXES
     under = {p.rsplit("/ai/")[1] for _, p in writes(app) if "/ai/" in p}
-    assert under == {"find", "plan", "write", "topics", "cover", "items", "compare"}
+    assert under == {
+        *("find", "plan", "write", "topics", "cover", "items", "compare"),
+        *("studies", "study-text"),
+    }
 
 
 async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
@@ -671,3 +675,44 @@ async def test_studies_and_implications_follow_the_same_rule(tmp_path):
         sheet = ok(seen)["sheet"]
         assert len(sheet["studies"]) == 2 and sheet["feet"] and sheet["content"]["implications"]
         assert not [w for w in working if w in seen.text] and "problems" not in seen.json()
+
+
+async def test_studies_are_found_picked_and_written(tmp_path):
+    app = app_with(tmp_path, "  # research: true", "  research: true")
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await admin(c)
+        hs = await staff(reader)
+        one = await made(c, h)
+        assert one["layout"] == "research6" and one["has_studies"]
+        url = f"{BASE}/{one['id']}"
+        seats = ok(await c.get(f"{url}/studies", headers=h))["seats"]
+        assert seats and not any(s["searched"] or s["candidates"] for s in seats)
+        r = await c.post(f"{url}/ai/study-text", headers=h, json={})
+        assert (r.status_code, r.json()["code"]) == (422, "no_picks")
+        ok(await c.post(f"{url}/ai/studies", headers=h, json={}), 202)
+        await waited(c, h, one["id"])
+        seats = ok(await c.get(f"{url}/studies", headers=h))["seats"]
+        first = seats[0]
+        assert first["searched"] and first["failed"][0]["label"] and first["query"]["ko"]
+        row = first["candidates"][0]
+        assert row["fit"]["why"] and row["usable"] and row["line"] and row["url"]
+        r = await c.put(
+            f"{url}/studies", headers=h, json={"slot": first["slot"], "picks": ["c999"]}
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "picks")
+        picks = [x["id"] for x in first["candidates"][:2]]
+        body = {"slot": first["slot"], "picks": picks}
+        now = ok(await c.put(f"{url}/studies", headers=h, json=body))["seats"][0]
+        assert now["picks"] == picks and now["chosen"]
+        ok(await c.post(f"{url}/ai/study-text", headers=h, json={"slot": first["slot"]}), 202)
+        done = await waited(c, h, one["id"])
+        assert done["content"]["lead"]["research"]["entries"]
+        r = await c.post(f"{url}/ai/studies", headers=h, json={"ko": ["말"]})
+        assert (r.status_code, r.json()["code"]) == (422, "no_slot")
+        words = {"slot": first["slot"], "ko": ["새 말"], "topic": "새 주제"}
+        ok(await c.post(f"{url}/ai/studies", headers=h, json=words), 202)
+        await waited(c, h, one["id"])
+        for call in (reader.get(f"{url}/studies", headers=hs),
+                     reader.put(f"{url}/studies", headers=hs, json=body)):  # fmt: skip
+            assert (await call).status_code == 403
+        assert (await reader.get(url)).status_code == 404  # 확정 전에는 없는 호와 같다

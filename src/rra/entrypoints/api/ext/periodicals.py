@@ -17,6 +17,8 @@
 - PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
 - PUT  /v1/periodicals/{id}/layout · /items/{item}/field   초안의 모양 · 소식의 분야
 - PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals · /compared
+- GET · PUT /v1/periodicals/{id}/studies            연구 칸의 후보 · 고르기(빈 것은 칸을 뺀다)
+- POST /v1/periodicals/{id}/ai/studies|study-text    후보 찾기(검색어를 고쳐서도) · 고른 것의 글
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
 
@@ -50,6 +52,7 @@ from rra.application.services.periodical_desk import (
     PeriodicalRejected,
     Step,
 )
+from rra.application.services.periodical_studies import SeatView, words_of
 from rra.domain.models.periodical import (
     DEFAULT_COVER,
     ISSUE_ID,
@@ -67,6 +70,7 @@ from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_research as research
 from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
@@ -202,6 +206,28 @@ class PeriodicalTitleIn(_Versioned):
 
 class PeriodicalVersionIn(_Versioned):
     pass
+
+
+Slot = Annotated[str, Field(pattern=r"^$|^(?:lead|fields\.[a-z0-9_]{1,40})\.research$")]
+Word = Annotated[str, Field(min_length=1, max_length=60)]
+
+
+class PeriodicalStudyPicksIn(_In):
+    slot: Slot
+    picks: list[Annotated[str, Field(pattern=r"^c[1-9]\d{0,5}$")]] = Field(max_length=4)
+
+
+class PeriodicalStudiesIn(_In):
+    slot: Slot = ""  # 비면 아직 찾지 않은 자리 모두
+    topic: str = Field(default="", max_length=30)
+    ko: list[Word] = Field(default_factory=list, max_length=4)
+    en: list[Word] = Field(default_factory=list, max_length=4)
+    replace: bool = False
+
+
+class PeriodicalStudyTextIn(_In):
+    slot: Slot = ""
+    replace: bool = False
 
 
 # ── 응답 모양 ───────────────────────────────────────────
@@ -342,8 +368,48 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
         },
         "not_names": [{"label": label, **n.model_dump()} for label, n in flow.cleared_names(issue)],
         "advice": desk.advice(issue),
+        "has_studies": desk.has_studies(issue),
         "job": _job(job),
         "trust": "untrusted",
+    }
+
+
+def _seat(view: SeatView) -> dict[str, Any]:
+    """연구 칸 한 자리의 후보 — 까닭·장단점·걸리는 점까지. 담당자만 본다."""
+    seat = view.seat
+    head = {"slot": view.slot, "label": view.label, "searched": bool(seat and seat.at)}
+    if seat is None:
+        return {**head, "stale": False, "candidates": [], "picks": [], "chosen": False}
+    rows = []
+    for c in seat.candidates:
+        study = c.item.study
+        usable, notes = view.notes.get(c.id, (False, ()))
+        rows.append(
+            {
+                "id": c.id,
+                "side": study.side if study else "",
+                "title": c.item.title,
+                "label": research.kind_label(study) if study else "",
+                "line": research.said_study(c.item).line,
+                "source_line": layout.source_line(c.item),
+                "url": c.item.url,
+                "summary": c.item.summary,
+                "fit": study.fit.model_dump() if study and study.fit else None,
+                "usable": usable,
+                "notes": list(notes),
+                "written": c.id in seat.written,
+            }
+        )
+    return {
+        **head,
+        "stale": view.stale,
+        "query": seat.query.model_dump(),
+        "found": seat.found,
+        "left_out": seat.left_out,
+        "failed": [f.model_dump() for f in seat.failed],
+        "candidates": rows,
+        "picks": seat.picks,
+        "chosen": seat.chosen,
     }
 
 
@@ -608,6 +674,40 @@ def register(app, ctx) -> None:
     @only("POST", f"{base}/{{issue_id}}/ai/compare", status_code=202)
     async def periodical_compare(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         return begin(request, issue_id, Step("compare"))
+
+    # ── 연구 칸 ───────────────────────────────────────────
+    @only("GET", f"{base}/{{issue_id}}/studies")
+    async def periodical_studies(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        maker(request)
+        with told():
+            rows = desk.seats(desk.get(issue_id))
+        return ctx.clean_data({"seats": [_seat(r) for r in rows], "trust": "untrusted"})
+
+    @only("PUT", f"{base}/{{issue_id}}/studies")
+    async def periodical_pick_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudyPicksIn
+    ) -> dict[str, Any]:
+        maker(request)
+        with told():
+            rows = desk.seats(desk.pick_studies(issue_id, body.slot, body.picks))
+        return ctx.clean_data({"seats": [_seat(r) for r in rows], "trust": "untrusted"})
+
+    @only("POST", f"{base}/{{issue_id}}/ai/studies", status_code=202)
+    async def periodical_find_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudiesIn
+    ) -> dict[str, Any]:
+        query = words_of(body.topic, body.ko, body.en) if body.ko or body.en else None
+        if query is not None and not body.slot:
+            maker(request)
+            raise ApiProblem(422, "검색어를 고칠 자리를 골라 주십시오.", code="no_slot")
+        step = Step("studies", slot=body.slot, query=query, replace=body.replace)
+        return begin(request, issue_id, step)
+
+    @only("POST", f"{base}/{{issue_id}}/ai/study-text", status_code=202)
+    async def periodical_tell_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudyTextIn
+    ) -> dict[str, Any]:
+        return begin(request, issue_id, Step("study_text", slot=body.slot, replace=body.replace))
 
     @only("POST", f"{base}/{{issue_id}}/ai/items", status_code=201)
     async def periodical_enter(

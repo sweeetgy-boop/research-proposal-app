@@ -8,6 +8,9 @@ export const JOB_NAME: Record<Job["kind"], string> = {
   topics: "표지 주제 찾기",
   paint: "표지 그림 그리기",
   compare: "원문과 견주기",
+  studies: "연구 후보 찾기",
+  study_text: "고른 연구의 글 쓰기",
+  implied: "시사점 후보 찾기",
 };
 export const JOB_STATUS: Record<Job["status"], string> = {
   running: "하는 중입니다",

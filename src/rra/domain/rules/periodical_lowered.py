@@ -81,8 +81,11 @@ def carried(
             return pages.get(rest.partition(".")[0], "") in stayed
         return _PART.get(head, IDEAS) in stayed or HALVES.get(head) in stayed
 
-    kept = [x for x in old if stays(x)]
-    return [x.model_copy(update={"id": f"l{n}"}) for n, x in enumerate([*kept, *new], 1)][:200]
+    return renumbered([*(x for x in old if stays(x)), *new])
+
+
+def renumbered(rows: Iterable[Lowered]) -> list[Lowered]:
+    return [x.model_copy(update={"id": f"l{n}"}) for n, x in enumerate(rows, 1)][:200]
 
 
 def _rows(

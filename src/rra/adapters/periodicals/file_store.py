@@ -5,7 +5,8 @@
     <root>/<호>/versions/v<판>.json·pdf  확정본 — issue.published 를 넘는 판은 끝나지 못한 것이다
     <root>/<호>/drafts/v<버전>.json      통째로 바꾸기 전의 초안 (`rra periodicals put`)
     <root>/<호>/covers/<sha256>.jpg
-    <root>/<호>/job.json · .job.lock     뒤에서 도는 일
+    <root>/<호>/job.json · .job.lock     뒤에서 도는 일 (연구 후보의 일은 study_job.json)
+    <root>/<호>/studies.json            연구 칸·시사점의 후보 (담당자만 본다)
     <root>/schedule.json · watchers.json 예약 실행의 기록, 알림을 켠 사람
     <root>/schedule_warned.json          기록을 읽지 못한다고 마지막으로 알린 날
 
@@ -37,14 +38,17 @@ from rra.application.ports.periodical_store import (
 from rra.domain.models.periodical import (
     FORMAT,
     ISSUE_ID,
+    OLD_JOBS,
     Issue,
     IssueKind,
     PeriodicalJob,
     ScheduledTry,
 )
+from rra.domain.models.periodical_studies import StudyWork
 from rra.domain.rules.periodical_flow import next_number
 from rra.domain.rules.periodical_period import newest_first
 
+STUDY_JOB = "study_job.json"  # 앞 버전의 앱이 모르는 일
 BROKEN = "보고서 파일을 읽거나 쓰지 못했습니다. 관리자에게 알려 주십시오."
 
 
@@ -176,7 +180,8 @@ class FilePeriodicalStore(_Root):
                 ):
                     raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
                 (folder / "issue.json").unlink()
-                (folder / "job.json").unlink(missing_ok=True)
+                for name in ("job.json", STUDY_JOB, "studies.json"):
+                    (folder / name).unlink(missing_ok=True)
 
     def _draft_file(self, issue_id: str, version: int) -> Path:
         return self._dir(issue_id) / "drafts" / f"v{version}.json"
@@ -288,11 +293,26 @@ class FilePeriodicalStore(_Root):
 
     # ── 뒤에서 도는 일 ────────────────────────────────────
     def job(self, issue_id: str) -> PeriodicalJob | None:
-        data = self._json(self._dir(issue_id) / "job.json")
+        folder = self._dir(issue_id)
+        data = self._json(folder / STUDY_JOB) or self._json(folder / "job.json")
         return None if data is None else _loaded(PeriodicalJob, data)
 
     def save_job(self, issue_id: str, job: PeriodicalJob) -> None:
-        self._write(self._dir(issue_id) / "job.json", _dump(job))
+        folder = self._dir(issue_id)
+        old = job.kind in OLD_JOBS
+        self._write(folder / ("job.json" if old else STUDY_JOB), _dump(job))
+        if old:  # 남아 있는 동안은 그것이 가장 새 일이다
+            with _disk():
+                (folder / STUDY_JOB).unlink(missing_ok=True)
+
+    def work(self, issue_id: str) -> StudyWork:
+        self.get(issue_id)
+        data = self._json(self._dir(issue_id) / "studies.json")
+        return StudyWork() if data is None else _loaded(StudyWork, data)
+
+    def save_work(self, issue_id: str, work: StudyWork) -> None:
+        self._writable(issue_id)
+        self._write(self._dir(issue_id) / "studies.json", _dump(work))
 
     def claim(self, issue_id: str) -> FileLockClaim | None:
         with _disk():

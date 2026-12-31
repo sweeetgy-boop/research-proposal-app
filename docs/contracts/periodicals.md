@@ -72,6 +72,17 @@
 - `studies[].study.fit`(같은 기술·까닭·핵심 장치와 근거·장단점)과 `results`(요약에 결과가 있는가)는 고를 때 쓰는 기록이고 인쇄하지 않는다.
 - `field_pages[].infographic` = `{title, subtitle, cards [{id, tag, title, steps, figures, bars, body}], sides [{id, better, title, body}], caution}`. `research` 와 함께 둘 수 없다. 출처는 `studies` 의 자료만. `bars[].against` 는 `""`(값) 또는 `base`(값 없음)·`more`·`less`(기준보다 몇 %). `caution` 이 비면 확정하지 못한다.
 
+### 연구 칸의 후보 (ADR 0152, `research6` 인 호만)
+
+모두 관리자만이다. 다른 모양의 호에서는 422 `layout`. 호를 바꾸지 않으므로 `base_version` 을 받지 않는다.
+
+| 경로 | 하는 일 |
+|---|---|
+| `GET /{id}/studies` | `{seats: [...]}` — 자리마다 검색어(`query {topic, ko, en}`)·후보(`candidates`: 제목·기관과 날짜·링크·초록·`fit`(까닭·근거·장단점)·`usable`·`notes`)·연결하지 못한 자료원(`failed`)·`picks`·`chosen`. `stale` = 찾은 뒤 대표 소식이 바뀌었다 |
+| `POST /{id}/ai/studies` | `{slot?, topic?, ko?, en?, replace?}` 202. 비면 아직 찾지 않은 자리 모두. 검색어를 주려면 `slot` 도 준다(422 `no_slot`). 이미 고른 것은 남는다 |
+| `PUT /{id}/studies` | `{slot, picks}` — 월간은 해외·국내 2건씩, 주간은 3건까지. 한 건만은 422 `picks`. 빈 목록은 그 칸을 뺀다는 뜻 |
+| `POST /{id}/ai/study-text` | `{slot?, replace?}` 202. 고른 것의 글을 호에 넣는다. 고른 것이 없으면 422 `no_picks` |
+
 ## 월간의 흐름
 1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.
 

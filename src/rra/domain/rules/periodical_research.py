@@ -120,11 +120,16 @@ def said_study(item: NewsItem) -> SheetStudy:
         when += "년" if when.isdigit() else ""
         if study.kind == "patent":
             when += f" {_STATUS[study.status]}"
-    label = _LABELS.get((study.side, study.kind), "")
-    if (study.side, study.kind) == ("home", "patent"):
-        label = f"{_STATUS[study.status]} 특허"
+    label = kind_label(study)
     line = " · ".join(x for x in (study.org, when) if x)
     return SheetStudy(side=study.side, label=label, line=line)
+
+
+def kind_label(study: Study) -> str:
+    """ "국내 논문"·"등록 특허". 해외 논문은 칸의 머리글이 말하므로 빈칸."""
+    if (study.side, study.kind) == ("home", "patent"):
+        return f"{_STATUS[study.status]} 특허"
+    return _LABELS.get((study.side, study.kind), "")
 
 
 def dated(study: Study | None, published: SourceDate) -> SourceDate:
@@ -149,6 +154,11 @@ def _back(day: date, months: int) -> date:
     """몇 달 앞의 같은 날. 그 달에 없는 날이면 그 달의 끝."""
     at = day.year * 12 + day.month - 1 - months
     return periods.day_in_month(at // 12, at % 12 + 1, day.day)
+
+
+def since(period: Period) -> dict[str, date]:
+    """월간에서 논문·특허를 찾을 첫날 — 나라 안팎마다."""
+    return {side: _back(period.end, months) for side, months in _MONTHS.items()}
 
 
 def too_old(study: Study, published: SourceDate, period: Period) -> str:

@@ -8122,6 +8122,202 @@
         }
       }
     },
+    "/v1/periodicals/{issue_id}/studies": {
+      "get": {
+        "summary": "Periodical Studies",
+        "operationId": "periodical_studies_v1_periodicals__issue_id__studies_get",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Studies V1 Periodicals  Issue Id  Studies Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Periodical Pick Studies",
+        "operationId": "periodical_pick_studies_v1_periodicals__issue_id__studies_put",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodicalStudyPicksIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Pick Studies V1 Periodicals  Issue Id  Studies Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/periodicals/{issue_id}/ai/studies": {
+      "post": {
+        "summary": "Periodical Find Studies",
+        "operationId": "periodical_find_studies_v1_periodicals__issue_id__ai_studies_post",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodicalStudiesIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Find Studies V1 Periodicals  Issue Id  Ai Studies Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/periodicals/{issue_id}/ai/study-text": {
+      "post": {
+        "summary": "Periodical Tell Studies",
+        "operationId": "periodical_tell_studies_v1_periodicals__issue_id__ai_study_text_post",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodicalStudyTextIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Tell Studies V1 Periodicals  Issue Id  Ai Study Text Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/periodicals/{issue_id}/ai/items": {
       "post": {
         "summary": "Periodical Enter",
@@ -15492,6 +15688,93 @@
           "piece"
         ],
         "title": "PeriodicalPutBackIn"
+      },
+      "PeriodicalStudiesIn": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^$|^(?:lead|fields\\.[a-z0-9_]{1,40})\\.research$",
+            "title": "Slot",
+            "default": ""
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Topic",
+            "default": ""
+          },
+          "ko": {
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Ko"
+          },
+          "en": {
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "En"
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PeriodicalStudiesIn"
+      },
+      "PeriodicalStudyPicksIn": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^$|^(?:lead|fields\\.[a-z0-9_]{1,40})\\.research$",
+            "title": "Slot"
+          },
+          "picks": {
+            "items": {
+              "type": "string",
+              "pattern": "^c[1-9]\\d{0,5}$"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Picks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slot",
+          "picks"
+        ],
+        "title": "PeriodicalStudyPicksIn"
+      },
+      "PeriodicalStudyTextIn": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^$|^(?:lead|fields\\.[a-z0-9_]{1,40})\\.research$",
+            "title": "Slot",
+            "default": ""
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PeriodicalStudyTextIn"
       },
       "PeriodicalTitleIn": {
         "properties": {

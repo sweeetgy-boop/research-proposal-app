@@ -39,6 +39,21 @@ def writer(parts, cfg):
     )
 
 
+def studies(parts, cfg, sources, writer):
+    """StudyEditorPort — 묻고 다시 묻는 길과 비용 세기는 글쓰기의 것을 함께 쓴다."""
+    from rra.application.usecases.find_studies import StudyEditor, StudyVoices
+
+    named = parts.prompts.named
+    voices = StudyVoices(
+        judge=parts.ask("periodical_summary").argon,
+        write=parts.ask("periodical_write").argon,
+        queries_prompt=named("periodical_study_queries"),
+        judge_prompt=named("periodical_study_judge"),
+        tell_prompt=named("periodical_study_tell"),
+    )
+    return StudyEditor(sources, voices, writer.ask, cfg)
+
+
 def painter(parts, cfg):
     """CoverPainterPort 또는 None(키나 설정이 없다)."""
     from rra.composition import build_cover_painter

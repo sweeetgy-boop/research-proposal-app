@@ -603,6 +603,7 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_ahead", "rra.domain.rules.periodical_choosing",
                   "rra.domain.rules.periodical_infographic", "rra.domain.rules.periodical_proper",
                   "rra.domain.rules.periodical_put", "rra.domain.rules.periodical_research",
+                  "rra.domain.rules.periodical_seats", "rra.domain.models.periodical_studies",
                   "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
@@ -611,7 +612,9 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "periodical desk knows only its own ports — no document, run or live search store"
 type = "forbidden"
-source_modules = ["rra.application.services.periodical_desk"]
+source_modules = ["rra.application.services.periodical_desk",
+                  "rra.application.services.periodical_studies",
+                  "rra.application.ports.periodical_studies"]
 forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
                      "rra.application.services.project_manager",
                      "rra.application.ports.llm", "rra.application.ports.repository",
@@ -738,6 +741,7 @@ name = "periodical writer only writes — no store, search or picture"
 type = "forbidden"
 source_modules = ["rra.application.usecases.write_periodical",
                   "rra.application.usecases.write_monthly",
+                  "rra.application.usecases.find_studies",
                   "rra.application.usecases.write_fields", "rra.application.ports.llm_cost"]
 forbidden_modules = ["rra.application.services", "rra.application.ports.periodical_store",
                      "rra.application.ports.periodical_cover", "rra.application.ports.figures",
