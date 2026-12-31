@@ -31,6 +31,7 @@ field_pages:
   fields: [policy, vehicle, track, signal, safety, operation]
   tags: [ai_data]
   others: 4     # 그 밖의 소식은 한 분야에 이만큼까지
+  research: true  # 연구 칸·시사점·쪽 아래 출처가 있는 모양(ADR 0150). false 면 이 모양의 호를 새로 넣지 못한다
 
 # 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
 home_names:
