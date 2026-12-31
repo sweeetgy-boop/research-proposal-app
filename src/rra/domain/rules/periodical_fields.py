@@ -37,7 +37,8 @@ PARTS = {
 
 def new_layout(cfg: PeriodicalSettings) -> IssueLayout:
     """지금 새로 만드는 호의 모양."""
-    return BY_FIELD if cfg.field_pages.enabled else ""
+    own = cfg.field_pages
+    return BY_FIELD if own.enabled and own.for_new else ""
 
 
 def specs(cfg: PeriodicalSettings, issue: Issue) -> Sequence[FieldSpec]:

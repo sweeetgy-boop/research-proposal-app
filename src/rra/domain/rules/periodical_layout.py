@@ -340,12 +340,14 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     return [*out, words.cover_note]
 
 
-def field_state(issue: Issue, field: str, cfg: PeriodicalSettings) -> tuple[str, str]:
-    """고른 소식이 없는 분야에 적는 말과 찾아본 자료원. 찾지 않은 것, 찾았지만 없는 것, 연결하지
+def field_state(issue: Issue, page: FieldPage, cfg: PeriodicalSettings) -> tuple[str, str]:
+    """소식이 없는 분야에 적는 말과 찾아본 자료원. 찾지 않은 것, 찾았지만 없는 것, 연결하지
     못한 것을 나눈다."""
-    if fields.picked_in(issue, field):
+    if any(text for _, text, _ in _field(page)):
         return "", ""
-    words = cfg.wording
+    words, field = cfg.wording, page.field
+    if fields.picked_in(issue, field):
+        return words.field_unwritten, ""
     asked = list(dict.fromkeys(x for r in issue.lanes for x in r.asked))
     failed = {f.source for r in issue.lanes for f in r.failed}
     labels = {s.id: s.label for s in cfg.sources}
@@ -370,7 +372,7 @@ def field_heads(issue: Issue, content: Content, cfg: PeriodicalSettings) -> list
     out = []
     at = fields.pages(content)
     for n, p in enumerate(content.field_pages, 1):
-        empty, searched = field_state(issue, p.field, cfg)
+        empty, searched = field_state(issue, p, cfg)
         head = SheetField(field=p.field, number=n, label=p.label or p.field, page=at[p.field])
         out.append(head.model_copy(update={"empty": empty, "searched": searched}))
     return out

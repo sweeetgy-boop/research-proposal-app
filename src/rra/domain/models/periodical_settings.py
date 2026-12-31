@@ -93,10 +93,11 @@ class FieldSpec(_Config):
 
 
 class FieldPagesSettings(_Config):
-    """분야마다 한 쪽씩 싣는 모양(ADR 0149). 켜면 새로 만드는 호부터다 — 이미 만든 호는 저절로
-    바뀌지 않는다."""
+    """분야마다 한 쪽씩 싣는 모양(ADR 0149). 켜면 담당자가 초안을 이 모양으로 바꿀 수 있다 — 이미
+    만든 호는 저절로 바뀌지 않는다."""
 
     enabled: bool = False
+    for_new: bool = False  # 새로 만드는 호도 이 모양으로 — 분야 쪽을 AI 가 쓰게 되면 켠다
     fields: tuple[Key, ...] = Field(default=(), max_length=9)  # `fields` 의 id. 차례가 쪽의 차례
     tags: tuple[Key, ...] = ()  # `fields` 의 id 가운데 쪽 대신 꼬리표로 다는 것
     others: int = Field(default=4, ge=0, le=10)  # 그 밖의 소식
@@ -295,6 +296,7 @@ class Wording(_Config):
     )
     # 분야 한 쪽 — {period} 는 "이번 주"·"이달", {names} 는 자료원
     field_not_asked: str = "{period} 이 분야의 자료를 찾지 않음"
+    field_unwritten: str = "이 분야의 글을 아직 쓰지 않음"
     field_searched: str = "찾아본 자료원: {names}."
     field_failed: str = "연결하지 못한 자료원: {names}."
     no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
