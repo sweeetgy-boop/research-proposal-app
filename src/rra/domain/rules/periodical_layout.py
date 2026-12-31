@@ -229,22 +229,22 @@ def source_line(item: NewsItem) -> str:
 def _pages(content: Content, items: Mapping[str, NewsItem]) -> dict[str, int]:
     """'한눈에' 의 소식이 이어지는 쪽 — 핵심 기사가 먼저, 다음이 분야별 소식."""
     lead: set[str] = set()
-    news: dict[str, int] = {}  # 소식 → 쪽
+    news: dict[str, list[int]] = {}  # 소식 → 쪽들
     at = fields.pages(content)
     for slot, text, sources in sentences_of(content):
         if text and slot.startswith(("lead.", "deep.")):
             lead.update(sources)
         elif text and slot.startswith("news."):
-            news.update(dict.fromkeys(sources, NEWS_PAGE[content.kind]))
+            news.update({i: [NEWS_PAGE[content.kind]] for i in sources})
         elif text and slot.startswith("fields."):
             for i in sources:
-                news.setdefault(i, at[slot.split(".")[1]])
+                news.setdefault(i, []).append(at[slot.split(".")[1]])
     out: dict[str, int] = {}
     for h in content.highlights:
         own = {i for _, _, sources in _highlight(h) for i in sources}
         if own & lead:
             out[h.id] = LEAD_PAGE[content.kind]
-        elif found := [page for i, page in news.items() if i in own]:
+        elif found := [page for i, on in news.items() if i in own for page in on]:
             home = [at[items[i].field] for i in own if i in items and items[i].field in at]
             out[h.id] = next((p for p in home if p in found), found[0])
     return out
