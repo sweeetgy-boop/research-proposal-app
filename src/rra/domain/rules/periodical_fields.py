@@ -145,6 +145,19 @@ def main_items(content: Content) -> dict[str, str]:
     return {i: "lead" for s in (content.lead.title, *content.lead.body) for i in s.sources}
 
 
+def main_pages(content: Content) -> dict[str, set[int]]:
+    """핵심 기사·심층 주제의 소식 → 실린 쪽. 분야 쪽의 "3쪽에서 다뤘다" 를 여기에 견준다."""
+    if isinstance(content, WeeklyContent):
+        return {i: {3} for i in main_items(content)}
+    out: dict[str, set[int]] = {i: {4} for i in main_items(content)}
+    deep = content.deep
+    notes = [s for n in (deep.dark, *deep.notes) for s in (n.title, *n.body)]
+    for part in (*deep.diagrams, *notes):
+        for i in part.sources:
+            out.setdefault(i, set()).add(5)
+    return out
+
+
 def turned(issue: Issue, to: IssueLayout, cfg: PeriodicalSettings) -> tuple[Issue, list[str]]:
     """초안을 다른 모양으로 — (바꾼 호, 알릴 말). 지금 글은 `shelved` 에 그대로 두고, 전에 그
     모양으로 쓴 글이 있으면 꺼낸다. 없으면 분야별 소식을 그 분야의 쪽으로 옮긴다."""

@@ -290,6 +290,8 @@ def _numbers(text: str) -> tuple[_Span, ...]:
         elif said := _tail(text, m)[1]:
             shown += said
             end += len(said)
+        elif m.unit and _AROUND.match(text, m.end):  # "2분대" 는 2분이 아니다
+            shown, end = shown + "대", end + 1
         if text[:start].endswith("시속 ") and m.unit == "length":
             shown, start = f"시속 {shown}", start - 3
         spans.append((shown[:60], start, end))
@@ -312,6 +314,7 @@ def _numbers(text: str) -> tuple[_Span, ...]:
     )
 
 
+_AROUND = re.compile(r"대(?:(?:로|에|의|까지|를|가|인|이다|였다)(?=\s|[.,]|$)|(?![가-힣]))")
 _ABOUT = re.compile(r"여\s?(명|곳|개|건|대|종|회|년|시간|일|개월|개국|km|톤|원|배)")
 _DAY_OF = re.compile(r"(?:(\d{4})년\s?)?(?<!\d)(\d{1,2})월\s?(\d{1,2})일(?!간)")
 _FIGURES_OF = re.compile(r"\d자릿수")

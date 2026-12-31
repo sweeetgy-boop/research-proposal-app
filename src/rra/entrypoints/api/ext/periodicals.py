@@ -446,6 +446,7 @@ def register(app, ctx) -> None:
                 **({"picture_usd": each} if (each := desk.picture_usd) else {}),
                 "month_highlights": cfg.monthly.highlights,
                 "month_proposals": cfg.monthly.proposals,
+                "field_others": cfg.field_pages.others,
             },
         }
 

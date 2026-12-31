@@ -15,7 +15,7 @@ from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_fields as fields
 
 if TYPE_CHECKING:
-    from rra.domain.rules.periodical_text import Pass
+    from rra.domain.rules.periodical_text import _Pass
 
 Found = tuple[str, str]  # (자리, 까닭)
 
@@ -32,7 +32,7 @@ def _all(*groups: Sentence | Sequence[Sentence]) -> list[Sentence]:
     return [s for g in groups for s in ([g] if isinstance(g, Sentence) else g)]
 
 
-def through(do: Pass, page: FieldPage) -> FieldPage:
+def through(do: _Pass, page: FieldPage) -> FieldPage:
     """쪽의 글 자리마다 `do` 를 한 번씩."""
 
     def at(part: str, block: str = "") -> str:

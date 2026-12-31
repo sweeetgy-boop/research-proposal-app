@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from rra.domain.models.periodical import (
@@ -50,6 +50,7 @@ from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, Pe
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
 from rra.domain.rules import periodical_field_text as field_text
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_originals as originals
 from rra.domain.rules.foreign_script import has_foreign_script
@@ -105,6 +106,7 @@ class Ground:
     texts: Mapping[str, str] = field(default_factory=dict, repr=False)
     names: tuple[str, ...] = ()  # 늘 써도 되는 이름 (우리 부서)
     conditions: tuple[ConditionSpec, ...] = ()
+    pages: Mapping[str, Collection[int]] = field(default_factory=dict)  # 소식 → 핵심 글의 쪽
     apart: bool = False  # 이름은 따로 본다 — 확정 전에는 `seen_names` 가 묻는다
 
     def people(self, text: str) -> list[str]:
@@ -125,6 +127,8 @@ class Ground:
 
     def unknown(self, text: str, sources: Sequence[str]) -> list[str]:
         """글의 수 가운데 이 소식들에 없는 것."""
+        shown = {n for i in sources for n in self.pages.get(i, ())}
+        text = _ON_PAGE.sub(lambda m: "" if int(m[1]) in shown else m[0], text)
         return unknown_numbers(text, self.numbers(sources), self.dates(sources))
 
     def allowed(self, sources: Sequence[str]) -> list[str]:
@@ -138,13 +142,18 @@ class Ground:
         return [t for t in [*out, *self.numbers(sources)] if t]
 
 
+_ON_PAGE = re.compile(r"(?<!\d)(\d{1,2})쪽(?=에서|에)")  # "3쪽에서 다뤘다"
+
+
 def ground(
     items: Iterable[NewsItem],
     cfg: PeriodicalSettings,
     texts: Mapping[str, str] | None = None,
+    content: Content | None = None,
 ) -> Ground:
+    pages = fields.main_pages(content) if content and content.field_pages else {}
     names = tuple(dict.fromkeys(w for w in (cfg.department, *cfg.department.split()) if w))
-    return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions)
+    return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions, pages)
 
 
 def problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
@@ -264,7 +273,9 @@ def figure_problem(fig: BigFigure, base: Ground, slot: str, limit: int) -> Probl
     if (item := base.items.get(fig.item)) is None:
         return problem("unknown_source", slot)
     if fig.measure.value:
-        if any(same_measure(fig.measure, f.measure) for f in item.facts):
+        value, noun = _without_noun(fig.measure)
+        there = "".join(base.allowed([fig.item]))
+        if noun in there and any(same_measure(value, f.measure) for f in item.facts):
             return None
         return problem("figure", slot, fig.measure.text, found=fig.measure.text)
     has_number = edit_measures.measures(fig.word) or claims.korean_numbers(fig.word)
@@ -273,6 +284,17 @@ def figure_problem(fig: BigFigure, base: Ground, slot: str, limit: int) -> Probl
     if names := base.people(fig.word):
         return problem("person", slot, found=", ".join(names))
     return None
+
+
+def _without_noun(m: Measure) -> tuple[Measure, str]:
+    """ "16 · 개 과제" → (16 · 개, 과제) — 세는 말 뒤의 이름은 자료의 글에 있는지 따로 본다."""
+    unit, _, noun = m.unit.partition(" ")
+    if unit not in _COUNTERS or not noun:
+        return m, ""
+    return m.model_copy(update={"unit": unit}), noun
+
+
+_COUNTERS = ("개", "건", "명", "곳", "대", "가지")
 
 
 def _figure_or_word(fig: BigFigure, base: Ground, limit: int) -> BigFigure:
