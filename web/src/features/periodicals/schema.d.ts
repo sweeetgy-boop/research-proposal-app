@@ -1,8 +1,13 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 69d29872d50038b2 */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 1ed585eb76fbe261 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AheadLine: {
+            text?: components["schemas"]["Sentence"];
+            /** @default  */
+            when?: string;
+        };
         AiProposal: {
             /**
              * @default true
@@ -153,6 +158,24 @@ export interface components {
             measure: components["schemas"]["Measure"];
             text: string;
         };
+        FieldPage: {
+            ahead?: components["schemas"]["AheadLine"][];
+            body?: components["schemas"]["Sentence"][];
+            /** @default null */
+            diagram?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"]) | null;
+            elsewhere?: components["schemas"]["SeenElsewhere"][];
+            field: string;
+            figure?: components["schemas"]["BigFigure"];
+            figure_note?: components["schemas"]["Sentence"][];
+            /** @default  */
+            label?: string;
+            /** @default null */
+            meaning?: components["schemas"]["AiProposal"] | null;
+            others?: components["schemas"]["NewsRow"][];
+            past?: components["schemas"]["PastNews"][];
+            summary?: components["schemas"]["Sentence"];
+            title?: components["schemas"]["Sentence"];
+        };
         Flow: {
             /** @default  */
             caption?: string;
@@ -229,6 +252,7 @@ export interface components {
             /** @default  */
             accent?: string;
             deep?: components["schemas"]["DeepArticle"];
+            field_pages?: components["schemas"]["FieldPage"][];
             flow?: components["schemas"]["MonthFlow"];
             /** @default false */
             hand_edited?: boolean;
@@ -249,6 +273,8 @@ export interface components {
             facts?: components["schemas"]["Fact"][];
             /** @default  */
             field?: string;
+            /** @default  */
+            field_reason?: string;
             id: string;
             lane: string;
             /**
@@ -261,12 +287,14 @@ export interface components {
             /** @default false */
             outside?: boolean;
             published: components["schemas"]["SourceDate"];
+            related?: string[];
             /** @default false */
             retitled?: boolean;
             /** @default  */
             source?: string | "";
             /** @default  */
             summary?: string;
+            tags?: string[];
             terms?: string[];
             title: string;
             /** @default  */
@@ -317,6 +345,19 @@ export interface components {
             second: string;
             second_text: string;
             soft: string;
+        };
+        PastNews: {
+            issue: string;
+            /** @default  */
+            issue_label?: string;
+            /** @default  */
+            outlet?: string;
+            /** @default null */
+            published?: string | null;
+            /** @default  */
+            title?: string;
+            /** @default  */
+            url?: string;
         };
         PeriodicalCoverIn: {
             base_version: number;
@@ -440,6 +481,14 @@ export interface components {
             /** @default  */
             work?: string;
         };
+        SeenElsewhere: {
+            text?: components["schemas"]["Sentence"];
+            /**
+             * @default lead
+             * @enum {string}
+             */
+            where?: "lead" | "deep";
+        };
         SeenName: {
             key: string;
             near: string;
@@ -515,6 +564,7 @@ export interface components {
         WeeklyContent: {
             /** @default  */
             accent?: string;
+            field_pages?: components["schemas"]["FieldPage"][];
             /** @default false */
             hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];

@@ -12,7 +12,7 @@ import { SAVE_MS, type About, type Content, type LaneResult, type Week } from ".
 import IssueList from "./IssueList";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
-import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, weekLine, withText } from "./model";
+import { laneLine, merge, pictureOffer, placeOf, titleLimit, toConfirm, valueOf, webLink, weekLine, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
 
@@ -233,6 +233,14 @@ describe("쓰던 글과 저장된 글", () => {
     expect(place("deep", "title", "text")).toBe("심층 제목");
     expect(place("lead", "body", "0", "text")).toBe("핵심 기사 글 · 글 1");
     expect(place("news")).toBe("분야별 소식");
+    const fields = { ...c, field_pages: [{ field: "vehicle", label: "차량", others: [{ id: "r4" }] }] } as unknown as Content;
+    const at = (...path: string[]) => placeOf(["field_pages", "0", ...path], fields, { "fields.vehicle.main": "차량 대표 소식", "fields.vehicle.figure": "차량 큰 숫자", "fields.vehicle.others.r4": "차량 그 밖의 소식 1번째" });
+    expect(at("title", "text")).toBe("차량 대표 소식 · 제목");
+    expect(at("body", "1", "text")).toBe("차량 대표 소식 · 글 2");
+    expect(at("others", "0", "title", "sources")).toBe("차량 그 밖의 소식 1번째 · 제목 출처");
+    expect(at("figure_note", "0", "text")).toBe("차량 큰 숫자 · 숫자의 설명 1");
+    expect(at("others")).toBe("차량 그 밖의 소식");
+    expect(at("meaning")).toBe("차량 우리 연구원에 주는 의미");
     const title = (id: string) => ({ n1: "지어낸 자료" })[id];
     expect(valueOf(true, ["deep", "dark", "limit"], title)).toBe("표시함");
     expect(valueOf(false, ["deep", "dark", "limit"], title)).toBe("표시하지 않음");
@@ -452,6 +460,112 @@ describe("만드는 화면", () => {
     expect(screen.getAllByRole("checkbox", { name: "읽고 확인했습니다", hidden: true })[0]!).not.toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: /^다시 넣기 — 시사점/ }));
     await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/lowered"))?.init?.body ?? "{}"))).toEqual({ base_version: 3, piece: "l1" }));
+  });
+  // ── 분야마다 한 쪽 ──
+  const page = (field: string, label: string, more: object = {}) => ({
+    field, label, summary: sentence(""), figure: { item: "", measure: { value: "", unit: "" }, word: "" }, figure_note: [], title: sentence(""), body: [], diagram: null, others: [], elsewhere: [], past: [], ahead: [], meaning: null, ...more,
+  });
+  const idea = (text: string, checked = false) => ({ id: "meaning", heading: "", sentences: [sentence(text)], ai_proposal: true, checked });
+  const paged = {
+    ...making,
+    layout: "fields6",
+    can_convert: true,
+    items: [
+      { id: "n1", title: "지어낸 차량 소식", field: "vehicle", lane: "news", summary: "지어낸 요약이다.", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n2", title: "지어낸 안전 소식", field: "safety", lane: "news", summary: "지어낸 안전 요약이다.", url: "", origin: "found", published: {}, also: [], facts: [] },
+    ],
+    picks: ["n1", "n2"],
+    content: {
+      ...weekly,
+      field_pages: [
+        page("vehicle", "차량", { summary: sentence("지어낸 차량 요약이다."), title: sentence("지어낸 차량 제목"), others: [{ id: "r1", lane: "news", field: "vehicle", title: sentence("지어낸 줄"), body: [] }], meaning: idea("지어낸 차량 의미다.") }),
+        page("safety", "안전"),
+        page("track", "궤도·토목"),
+      ],
+    },
+    slots: { ...making.slots, "fields.vehicle.meaning": "차량 우리 연구원에 주는 의미", "fields.vehicle.others.r1": "차량 그 밖의 소식 1번째", "fields.vehicle.main": "차량 대표 소식" },
+  };
+  const sentBody = (calls: { url: string; init?: RequestInit }[], end: string) => JSON.parse(String(calls.find((c) => c.url.endsWith(end) && c.init?.method === "PUT")?.init?.body ?? "{}"));
+
+  it("분야 쪽 — 쪽의 차례대로 보이고, 고친 분야만 바뀌어 저장된다", async () => {
+    const calls = await open({ [url]: { ...paged, problems: [{ code: "over", text: "지어낸 까닭", slot: "fields.vehicle.main", label: "4쪽 차량 대표 소식", quote: "", key: "", names: [] }] }, [`${url}/content`]: { ...paged, version: 4 } });
+    await go(/고치기/);
+    const all = screen.getByRole("region", { name: "분야별 쪽" });
+    expect([...all.querySelectorAll(":scope > details > summary")].map((x) => x.textContent)).toEqual(["차량고칠 것 1의미 확인 전", "안전실린 소식 없음", "궤도·토목실린 소식 없음"]);
+    expect(screen.queryByRole("region", { name: "분야별 소식" })).toBeNull();
+    expect(screen.getByTestId("field-safety")).toHaveTextContent("고른 소식이 있지만 아직 글이 없습니다.");
+    expect(screen.getByTestId("field-track")).toHaveTextContent("자료가 없는 까닭과 찾아본 자료원이 찍힙니다.");
+    const safety = within(screen.getByTestId("field-safety"));
+    fireEvent.change(safety.getByLabelText("요약"), { target: { value: "고친 안전 요약이다." } });
+    fireEvent.change(safety.getByLabelText("소식 더하기"), { target: { value: "n2" } });
+    fireEvent.click(safety.getByRole("button", { name: "의미 적기", hidden: true }));
+    // 저장하기 전에는 확인할 것이 아직 없다
+    expect(safety.queryByRole("checkbox", { name: "읽고 확인했습니다", hidden: true })).toBeNull();
+    await userEvent.click(within(screen.getByTestId("step-edit")).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(sentBody(calls, "/content").content).toBeTruthy());
+    const [vehicle, saved, track] = sentBody(calls, "/content").content.field_pages;
+    expect([vehicle, track]).toEqual([paged.content.field_pages[0], paged.content.field_pages[2]]);
+    expect(saved.summary.text).toBe("고친 안전 요약이다.");
+    // 다른 분야의 줄과 번호가 겹치지 않는다
+    expect(saved.others).toMatchObject([{ id: "r2", field: "safety", title: { text: "지어낸 안전 소식", sources: ["n2"] } }]);
+    expect(saved.meaning).toMatchObject({ checked: false, ai_proposal: true });
+  });
+  it("분야 쪽 — [고치러 가기]는 접힌 분야와 그 안의 칸을 함께 연다", async () => {
+    await open({ [url]: { ...paged, problems: [{ code: "over", text: "지어낸 까닭", slot: "fields.vehicle.main", label: "4쪽 차량 대표 소식", quote: "", key: "", names: [] }] } });
+    await go(/확정하고 발행/);
+    await userEvent.click(screen.getByRole("button", { name: "고치러 가기 — 4쪽 차량 대표 소식" }));
+    const box = screen.getByTestId("field-vehicle");
+    await waitFor(() => expect(box).toHaveAttribute("open"));
+    expect(within(box).getByText("대표 소식").closest("details")).toHaveAttribute("open");
+  });
+  it("의미는 종이의 차례대로 하나씩 읽고 하나씩 확인한다. 한꺼번에 확인하는 단추는 없다", async () => {
+    const done = { ...paged, version: 4, content: { ...paged.content, field_pages: [{ ...paged.content.field_pages[0]!, meaning: idea("지어낸 차량 의미다.", true) }, ...paged.content.field_pages.slice(1)] } };
+    const calls = await open({ [url]: paged, [`${url}/proposals`]: done });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "의미와 제안 확인" });
+    expect(box).toHaveTextContent("2개 가운데 0개를 확인했습니다.");
+    expect(within(box).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(box).queryByRole("button", { name: /모두|한꺼번에/ })).toBeNull();
+    expect(box).toHaveTextContent("지어낸 제안이다.");
+    await userEvent.click(within(box).getByRole("button", { name: "다음" }));
+    expect(box).toHaveTextContent("지어낸 차량 의미다.");
+    expect(within(box).getByRole("link", { name: /지어낸 차량 소식/ })).toHaveAttribute("href", "https://example.com/a");
+    await userEvent.click(within(box).getByRole("checkbox", { name: "읽고 확인했습니다" }));
+    await waitFor(() => expect(box).toHaveTextContent("2개 가운데 1개를 확인했습니다."));
+    // 저절로 다음으로 넘어가지 않는다
+    expect(box).toHaveTextContent("지어낸 차량 의미다.");
+    expect(sentBody(calls, "/proposals")).toEqual({ base_version: 3, slot: "fields.vehicle.meaning", checked: true });
+    await expectNoA11yViolations(box);
+  });
+  it("월간 — 시사점과 과제 제안도 같은 차례에 있다", () => {
+    const c = { ...monthly.content, field_pages: paged.content.field_pages } as unknown as Content;
+    expect(toConfirm(c).map((x) => x.slot)).toEqual(["fields.vehicle.meaning", "insights", "proposals.p1", "proposals.p2", "proposals.p3"]);
+  });
+  it("옛 모양 초안은 물은 뒤에만 분야별 쪽으로 바뀌고, 옮기지 못한 것을 알린다", async () => {
+    const calls = await open({ [url]: { ...making, layout: "", can_convert: true, published: 1 }, [`${url}/layout`]: { ...paged, version: 4, notices: ["분야 쪽에 옮기지 못한 소식이 1건 있습니다."] } });
+    const card = screen.getByRole("region", { name: "쪽의 모양" });
+    await userEvent.click(within(card).getByRole("button", { name: "분야별 쪽으로 바꾸기" }));
+    expect(calls.some((c) => c.url.endsWith("/layout"))).toBe(false);
+    const ask = within(card).getByRole("alertdialog");
+    expect(ask).toHaveTextContent("이미 발행한 판은 그대로입니다.");
+    await userEvent.click(within(ask).getByRole("button", { name: "분야별 쪽으로 바꾸기" }));
+    expect(await within(card).findByText("분야 쪽에 옮기지 못한 소식이 1건 있습니다.")).toBeInTheDocument();
+    expect(sentBody(calls, "/layout")).toEqual({ base_version: 3, layout: "fields6" });
+    expect(within(card).getByRole("button", { name: "예전 모양으로 되돌리기" })).toBeEnabled();
+  });
+  it("저장하지 않은 글이 있으면 모양을 바꾸지 못한다", async () => {
+    await open({ [url]: { ...making, layout: "", can_convert: true } });
+    await go(/고치기/);
+    fireEvent.change(within(screen.getByRole("region", { name: "핵심 기사" })).getAllByLabelText("제목")[0]!, { target: { value: "쓰던 제목" } });
+    expect(screen.getByRole("button", { name: "분야별 쪽으로 바꾸기" })).toBeDisabled();
+  });
+  it("옛 모양의 호에는 분야별 쪽·모양 바꾸기·차례로 확인하기가 없다", async () => {
+    await open({ [url]: { ...making, layout: "", can_convert: false } });
+    await go(/고치기/);
+    expect(screen.getByRole("region", { name: "분야별 소식" })).toBeInTheDocument();
+    for (const name of ["분야별 쪽", "쪽의 모양"]) expect(screen.queryByRole("region", { name })).toBeNull();
+    await go(/확정하고 발행/);
+    expect(screen.queryByRole("region", { name: "의미와 제안 확인" })).toBeNull();
   });
   const compared = (state: string, more: object = {}) => ({
     key: "a".repeat(16),
