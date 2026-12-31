@@ -17,17 +17,32 @@ from pydantic import BaseModel
 from rra.adapters.printing.chromium import ChromiumPrinter
 from rra.adapters.rendering import periodical_hwpx, periodical_svg
 from rra.domain.models import periodical_diagram as D
-from rra.domain.models.periodical_content import DayLine, MonthlyContent, WeeklyContent
+from rra.domain.models.periodical_content import (
+    DayLine,
+    MonthlyContent,
+    WeeklyContent,
+)
 from rra.domain.models.periodical_settings import Palette
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from tests.adapters.test_periodical_printer import chromium
-from tests.periodical_sample import FONTS, PAGES, content, month, month_sheet, picture, said, sheet
+from tests.periodical_sample import (
+    FONTS,
+    PAGES,
+    content,
+    field_sheet,
+    month,
+    month_sheet,
+    picture,
+    said,
+    sheet,
+)
 
 NOT_PRINTED = {
     "about": "심층 글을 쓸 때 고른 주제 — 견주기용",
     "id": "칸의 이름", "kind": "종류", "item": "내부 번호", "sources": "내부 번호",
     "by": "사람·AI 표시 — 저장용", "bold": "text 안의 구절", "lane": "설정의 id",
     "field": "설정의 id", "accent": "칸의 이름", "url": "링크 주소", "issue": "재료가 된 호의 id",
+    "where": "이어지는 곳의 종류", "layout": "모양의 이름",
     "arrows": "모양", "shape": "모양", "tone": "모양",
 }  # fmt: skip
 ELSEWHERE = {  # 그 종류의 종이에는 자리가 없는 칸
@@ -65,10 +80,14 @@ def _monthly():
 COMMON = {"title": "도해", "caption": "설명", "condition": "조건", "sources": ["n1"]}
 STEP = D.FlowStep(label="단계", note="설명", measure=_measure())
 ROW = D.PrincipleRow(name="상태", note="설명", state="글", arrows="in")
+
+
 SHEETS = {
     "주간·원리": lambda: _weekly("", D.Principle(**COMMON, rows=[ROW, ROW])),
     "주간·흐름": lambda: _weekly("제안의 제목", D.Flow(**COMMON, steps=[STEP, STEP, STEP])),
     "월간": _monthly,
+    "주간·분야 쪽": lambda: field_sheet("weekly"),
+    "월간·분야 쪽": lambda: field_sheet("monthly"),
 }
 
 
@@ -127,7 +146,9 @@ def test_every_text_field_has_a_mark_in_one_of_the_sheets():
     for make in SHEETS.values():
         used |= set(marked(make())[1].values())
     every = text_fields(PeriodicalSheet) | text_fields(WeeklyContent) | text_fields(MonthlyContent)
-    known = {"PeriodicalSheet.numbers", "PeriodicalSheet.pages"}  # 소식·칸 id → 수
+    # FieldPage.label 은 나중에 다시 열 때를 위한 저장용 — 찍는 이름은 SheetField.label
+    known = {"FieldPage.label"}
+    known |= {f"PeriodicalSheet.{x}" for x in ("numbers", "pages", "see")}  # 소식·칸 id → 수
     assert len(every) > 40 and every - used - known == set()
 
 

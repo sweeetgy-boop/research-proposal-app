@@ -17,6 +17,7 @@ from tests.periodical_sample import (
     FONTS,
     PAGES,
     content,
+    field_sheet,
     month,
     month_sheet,
     picture,
@@ -253,3 +254,36 @@ def test_a_month_without_a_dark_piece_or_notes_draws_no_empty_box():
     page = body_of(PAGES.html(month_sheet(made), picture()))
     back = page.split('data-page="5"')[1].split('data-page="6"')[0]
     assert 'data-slot="deep.dark"' not in back and "<h3></h3>" not in back
+
+
+# ── 분야마다 한 쪽 ───────────────────────────────────────
+def _numbers(html):
+    return re.findall(r'class="b ([a-z ]+)"', html)
+
+
+def test_field_pages_follow_the_front_and_the_sources_come_last():
+    week, month_ = (PAGES.html(field_sheet(k), picture()) for k in ("weekly", "monthly"))
+    assert _numbers(week)[-4:] == ["fields", "fields", "fields", "list roomy"]
+    order = ("fields.policy.summary", 'data-slot="proposals', 'data-slot="sources"')
+    places = [month_.index(x) for x in order]
+    assert places == sorted(places)  # 분야 → 시사점과 과제 제안 → 출처
+    assert _numbers(month_)[-1] == "list roomy" and _numbers(month_).count("fields") == 3
+    assert "→ 3쪽" in week and "자료 없음" in week and "찾은 곳" in week
+    for part in ("summary", "figure", "main", "diagram", "others.o1", "elsewhere", "meaning"):
+        assert f'data-slot="fields.track.{part}"' in week
+
+
+def test_an_empty_field_prints_no_empty_boxes():
+    page = PAGES.html(field_sheet(), picture()).split("fields.policy.summary")[1]
+    page = page.split("</section>")[0]
+    assert "card" not in page and "our box" not in page and 'class="line"' not in page
+
+
+@pytest.mark.parametrize(("count", "made"), [
+    (8, ["list roomy"]), (32, ["list tight"]), (60, ["list tight", "list tight"]),
+])  # fmt: skip
+def test_many_sources_are_set_tighter_and_then_go_to_a_second_page(count, made):
+    html = PAGES.html(field_sheet("monthly", count), picture())
+    assert [x for x in _numbers(html) if x.startswith("list")] == made
+    assert html.count("지어낸 기사") == count
+    assert "읽기 전에" in html.rsplit("<section", 1)[1]

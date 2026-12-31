@@ -13,17 +13,21 @@ from PIL import Image
 from rra.adapters.rendering._periodical_fonts import PeriodicalFonts
 from rra.adapters.rendering.periodical_pages import PeriodicalPages
 from rra.domain.models.periodical_content import (
+    AheadLine,
     AiProposal,
     BigFigure,
     DayLine,
     DeepArticle,
+    FieldPage,
     Highlight,
     LeadArticle,
     MonthFlow,
     MonthlyContent,
     NewsRow,
     NoteBlock,
+    PastNews,
     ProjectProposal,
+    SeenElsewhere,
     Sentence,
     Stage,
     StageCase,
@@ -40,7 +44,7 @@ from rra.domain.models.periodical_diagram import (
     Side,
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
-from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetSource
+from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField, SheetGap, SheetSource
 from rra.domain.rules.periodical_period import period_of, weeks_of
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
@@ -179,3 +183,44 @@ def month_sheet(made: MonthlyContent | None = None, **changes: object) -> Period
         "empty_week": "지어낸 소식 없음", "proposal_note": "제안은 지어낸 의견이다.",
     }  # fmt: skip
     return sheet(**(base | changes))
+
+
+def field_sheet(kind: str = "weekly", sources: int = 2) -> PeriodicalSheet:
+    """분야마다 한 쪽 — 첫 분야는 칸이 모두 차고, 둘째는 다른 쪽에 실은 소식만, 셋째는 비었다."""
+    bar = {"label": "이름", "note": "설명", "about": "약"}
+    bars = [Bar(**bar, measure=Measure(value=str(n), unit="개")) for n in (1, 2)]
+    full = FieldPage(
+        field="track", summary=said("요약", "n1"),
+        figure=BigFigure(item="n1", measure=Measure(value="1", unit="개")),
+        figure_note=[said("설명", "n1")],
+        title=said("제목", "n1"), body=[said("본문", "n1")],
+        diagram=Bars(title="도해", caption="설명", condition="조건", sources=["n1"], bars=bars),
+        others=[NewsRow(id="o1", title=said("제목", "n2"), body=[said("본문", "n2")])],
+        elsewhere=[SeenElsewhere(text=said("다른 쪽", "n2"), where="lead")],
+        meaning=AiProposal(id="m", heading="의미", sentences=[said("의미", "n1")]),
+        past=[PastNews(issue="a1", issue_label="1월 1주", title="지난 소식", outlet="기관")],
+        ahead=[AheadLine(when="2031. 5.", text=said("일정", "n1"))],
+    )  # fmt: skip
+    away = SeenElsewhere(text=said("핵심", "n1"), where="lead")
+    pages = [full, FieldPage(field="vehicle", elsewhere=[away]), FieldPage(field="policy")]
+    first, make = (4, sheet) if kind == "weekly" else (6, month_sheet)
+    made = content() if kind == "weekly" else month(4)
+    made.news, made.field_pages = [], pages
+    heads = [
+        SheetField(field=p.field, number=n + 1, label="분야", page=first + n)
+        for n, p in enumerate(pages)
+    ]
+    heads[2] = heads[2].model_copy(update={"empty": "자료 없음", "searched": "찾은 곳"})
+    listed = [
+        SheetSource(number=n, item=f"n{n}", text=f"가상신문, 지어낸 기사 {n}, 2031. 3. 11.")
+        for n in range(1, sources + 1)
+    ]
+    return make(
+        **{"content" if kind == "weekly" else "made": made},
+        layout="fields6",
+        fields=heads,
+        see={"lead": 3, "deep": 4},
+        related={"n1": "차량", "n2": "궤도"},
+        gaps=[SheetGap(lane="patent", label="빈 분야", text="없음")],
+        sources=listed, lane_labels={}, field_labels={}, empty_week="",
+    )  # fmt: skip
