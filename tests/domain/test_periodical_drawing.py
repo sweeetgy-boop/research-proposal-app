@@ -15,7 +15,7 @@ from rra.domain.models.periodical_diagram import (
     PrincipleRow,
     Side,
 )
-from rra.domain.rules.periodical_drawing import WIDTH, Box, Stroke, Words, draw, wrap
+from rra.domain.rules.periodical_drawing import WIDTH, Box, Stroke, Words, draw, draw_field, wrap
 
 
 def width_of(text, size, weight, serif=False):
@@ -165,3 +165,27 @@ def test_large_korean_numbers_are_as_long_as_their_values(pairs):
 ])  # fmt: skip
 def test_values_that_cannot_be_compared_get_no_bars(pairs):
     assert _bars(*pairs) == []
+
+
+def test_field_bars_keep_the_words_around_the_value():
+    """ "약 15분" 과 "2분대" — 길이는 15 대 2, 글은 적힌 그대로."""
+    bars = [
+        Bar(label="지금", about="약", measure=measure("15", "분")),
+        Bar(label="뒤", measure=measure("2", "분대"), strong=True),
+    ]
+    made = draw_field(Bars(bars=bars), width_of)
+    now, after = (s for s in made.shapes if isinstance(s, Box))
+    assert after.width / now.width == pytest.approx(2 / 15)
+    assert (now.ink, after.ink) == ("calm", "accent")
+    assert [w.text for w in words(made) if w.anchor == "start"] == ["약 15분", "2분대"]
+
+
+def test_a_count_of_cars_is_not_a_loose_minute():
+    assert _bars(("4", "대"), ("2", "대")) == [600, 300]
+    assert _bars(("4", "대"), ("2", "분")) == []
+
+
+def test_long_values_stay_inside_the_field_box():
+    bars = [Bar(label="올해", measure=measure("8조 9,496", "억 원")) for _ in range(2)]
+    made = draw_field(Bars(bars=bars), width_of)
+    assert max(area(w)[2] for w in words(made)) <= made.width + 1

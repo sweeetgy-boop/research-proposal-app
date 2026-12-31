@@ -283,7 +283,7 @@ test("분야마다 한 쪽 — 초안을 바꾸고, 고치고, 의미를 하나�
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  await begin(page, "주간", 8);
+  await begin(page, "주간", 10);
   await page.getByTestId("step-find").getByRole("button", { name: "자료 찾기", exact: true }).click();
   await finished(page, "자료 찾기");
   const card = page.getByRole("region", { name: "쪽의 모양" });

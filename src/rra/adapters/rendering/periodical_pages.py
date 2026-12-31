@@ -16,6 +16,7 @@ from pathlib import Path
 
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_big import BigNumbers
+from rra.adapters.rendering._periodical_fields import field_pages
 from rra.adapters.rendering._periodical_fonts import FILES, PeriodicalFonts
 from rra.adapters.rendering._periodical_html import (
     cover,
@@ -31,7 +32,7 @@ from rra.adapters.rendering._periodical_html import (
     title,
 )
 from rra.adapters.rendering._periodical_look import css, inks
-from rra.adapters.rendering._periodical_month import month_pages
+from rra.adapters.rendering._periodical_month import month_pages, source_pages
 from rra.adapters.rendering._periodical_sources import SourceLines
 from rra.adapters.rendering.periodical_svg import to_svg
 from rra.domain.models.periodical_content import (
@@ -41,7 +42,7 @@ from rra.domain.models.periodical_content import (
 )
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
-from rra.domain.rules.periodical_drawing import draw
+from rra.domain.rules.periodical_drawing import draw, draw_field
 
 CSP = (
     "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; "
@@ -65,7 +66,7 @@ class PeriodicalPages:
             f"<style>{self._faces(sheet, body)}{css(sheet.palette, sheet.strip)}"
             f".art{{background-image:url({picture(cover)})}}"
             f"{self._css.read_text('utf-8')}</style></head>"
-            f'<body class="{sheet.kind}">{body}</body></html>'
+            f'<body class="{sheet.kind}{" each" if sheet.fields else ""}">{body}</body></html>'
         )
 
     def missing(self, sheet: PeriodicalSheet) -> list[str]:
@@ -88,14 +89,18 @@ class PeriodicalPages:
         content = sheet.content
         look = self._css.read_text("utf-8")
         big = BigNumbers(self._fonts, look)
+        lines = SourceLines(self._fonts, look)
         if not isinstance(content, WeeklyContent):
-            return month_pages(sheet, content, self._svg, big, SourceLines(self._fonts, look))
-        return [
+            return month_pages(sheet, content, self._svg, big, lines)
+        front = [
             cover(sheet),
             page(sheet, 2, glance(sheet, content.highlights, big), top="under-strip", strip=True),
             page(sheet, 3, self._lead(sheet, content.lead, big)),
-            page(sheet, 4, _news(sheet, content.news)),
         ]
+        if not sheet.fields:
+            return [*front, page(sheet, 4, _news(sheet, content.news))]
+        made = [*front, *field_pages(sheet, self._svg, big)]
+        return [*made, *source_pages(sheet, lines, len(made) + 1)]
 
     def _lead(self, sheet: PeriodicalSheet, lead: LeadArticle, big: BigNumbers) -> str:
         value, unit = T.figure(lead.figure)
@@ -130,9 +135,13 @@ class PeriodicalPages:
             out.append(f'<div class="{shape}">{left}{right}</div>')
         return "".join(out)
 
-    def _svg(self, sheet: PeriodicalSheet, d: Diagram, *, dark: bool = False) -> str:
-        """`dark` 는 월간의 어두운 상자 안 — 상자의 안쪽 폭에 맞춰 그린다."""
-        made = draw(d, self._fonts.width, 956.0 if dark else 1040.0)
+    def _svg(self, sheet: PeriodicalSheet, d: Diagram, *, dark: bool = False,
+             field: bool = False) -> str:  # fmt: skip
+        """`dark` 는 월간의 어두운 상자 안 — 상자의 안쪽 폭에 맞춰 그린다. `field` 는 분야 쪽."""
+        if field:
+            made = draw_field(d, self._fonts.width)
+        else:
+            made = draw(d, self._fonts.width, 956.0 if dark else 1040.0)
         return to_svg(made, inks(sheet.palette, dark=dark), d.title)
 
     def _diagram(self, sheet: PeriodicalSheet, d: Diagram) -> str:

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -35,6 +36,7 @@ Ink = Literal[
     "line",
     "soft",
     "ground",
+    "calm",
 ]
 Anchor = Literal["start", "middle", "end"]
 # (글, 글자 크기, 굵기, 명조인가) → 폭
@@ -101,6 +103,15 @@ def draw(diagram: Diagram, width_of: TextWidth, width: float = WIDTH) -> Drawing
     else:
         height = _bars(pen, diagram)
     return Drawing(height, tuple(pen.shapes))
+
+
+def draw_field(diagram: Diagram, width_of: TextWidth) -> Drawing:
+    """분야 쪽의 상자 안 — 막대는 견본의 분야 쪽 배치로, 나머지는 같은 틀로."""
+    if not isinstance(diagram, Bars):
+        wide = _FIELD_WIDTH if isinstance(diagram, BeforeAfter) else WIDTH
+        return draw(diagram, width_of, wide)
+    pen = _Pen(width_of)
+    return Drawing(_bars(pen, diagram, _FIELD_BARS), tuple(pen.shapes), _FIELD_WIDTH)
 
 
 def wrap(text: str, room: float, width: Callable[[str], float]) -> list[str]:
@@ -335,13 +346,35 @@ def _flow(pen: _Pen, d: Flow) -> float:
 
 
 # ── 막대 ──────────────────────────────────────────────────
-_LABEL_ROOM, _BAR_LEFT, _BAR_ROOM, _BAR = 330.0, 354.0, 600.0, 54.0
+@dataclass(frozen=True)
+class _BarPlace:
+    """막대의 자리와 크기."""
+
+    width: float
+    label: float  # 이름의 오른쪽 끝
+    left: float
+    room: float  # 가장 긴 막대
+    high: float
+    gap: float
+    name_size: float
+    value_size: float
+    plain: Ink  # 강조하지 않는 막대
+    close: bool = False  # "6,110명" 처럼 우리말 단위를 붙인다
+
+
+_BARS = _BarPlace(WIDTH, 330.0, 354.0, 600.0, 54.0, 27.0, 25, 28, "second")
+_FIELD_WIDTH = 982.0
+_FIELD_BARS = _BarPlace(_FIELD_WIDTH, 210.0, 232.0, 530.0, 58.0, 26.0, 24, 27, "calm", True)
+_KOREAN = re.compile("[가-힣]")
 
 
 def _lengths(d: Bars) -> list[float] | None:
     """막대마다의 크기. 바탕 단위가 다르거나 한 수가 아닌 값이 섞이면 견줄 수 없다 — None."""
-    amounts = [amount(b.measure) for b in d.bars]
-    if None in amounts or len({unit for _, unit in amounts}) != 1:
+    amounts = [a for b in d.bars if (a := amount(b.measure))]
+    units = {unit for _, unit in amounts}
+    # "2분대" 는 2분부터 3분 전까지다 — 다른 막대가 "분" 이면 2분의 길이로 그리고 글은 그대로 적는다
+    bases = {u[:-1] if u.endswith("대") and u[:-1] in units else u for u in units}
+    if len(amounts) != len(d.bars) or len(bases) != 1:
         return None
     return [n for n, _ in amounts]
 
@@ -351,32 +384,39 @@ def drawable(d: Bars) -> bool:
     return any(_lengths(d) or ())
 
 
-def _bars(pen: _Pen, d: Bars) -> float:
+def _bars(pen: _Pen, d: Bars, place: _BarPlace = _BARS) -> float:
     amounts = _lengths(d) or [0.0] * len(d.bars)  # 견줄 수 없으면 값의 글만 적는다
     most = max(amounts, default=0.0)
-    texts = [_value_text(b.measure.value, b.measure.unit) for b in d.bars]
-    longest = max((pen.width_of(t, 28, 700, False) for t in texts), default=0.0)
+    texts = [
+        f"{b.about if b.measure.value else ''} "
+        f"{_value_text(b.measure.value, b.measure.unit, place.close)}".strip()
+        for b in d.bars
+    ]
+    longest = max((pen.width_of(t, place.value_size, 700, False) for t in texts), default=0.0)
     # 브라우저가 잰 글 폭은 글꼴 표의 것보다 조금 넓다 — 여유가 없으면 1~2px 넘친다
-    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - 1.05 * longest), 200.0)
+    room = max(min(place.room, place.width - place.left - 14 - 1.05 * longest), 200.0)
     y = 0.0
     for bar, size, text in zip(d.bars, amounts, texts, strict=True):
-        label = pen.lines(bar.label, _LABEL_ROOM, 25, 700)
+        label = pen.lines(bar.label, place.label, place.name_size, 700)
         long = room * size / most if most else 0.0
-        at = _BAR_LEFT + (long + 14 if long else 0)
-        value = pen.lines(text, WIDTH - at, 28, 700)
-        note = pen.lines(bar.note, _LABEL_ROOM, 18, 400)
+        at = place.left + (long + 14 if long else 0)
+        value = pen.lines(text, place.width - at, place.value_size, 700)
+        note = pen.lines(bar.note, place.label, 18, 400)
         words = 34.0 * len(label) + 24.0 * len(note)
-        tall = max(_BAR, words, 38.0 * len(value))
+        tall = max(place.high, words, 38.0 * len(value))
         middle = y + tall / 2
-        at_note = pen.write(label, _LABEL_ROOM, middle - words / 2 + 26, 34, 25, 700, "ink", "end")
-        pen.write(note, _LABEL_ROOM, at_note - 8, 24, 18, 400, "muted", "end")
+        at_note = pen.write(label, place.label, middle - words / 2 + 26, 34, place.name_size, 700,
+                            "ink", "end")  # fmt: skip
+        pen.write(note, place.label, at_note - 8, 24, 18, 400, "muted", "end")
         if long:
-            ink: Ink = "accent" if bar.strong else "second"
-            pen.shapes.append(Box(_BAR_LEFT, middle - _BAR / 2, long, _BAR, ink))
-        pen.write(value, at, middle + 10 - 19 * (len(value) - 1), 38, 28, 700, "ink")
-        y += tall + 27
-    return max(y - 27, 0.0)
+            ink: Ink = "accent" if bar.strong else place.plain
+            pen.shapes.append(Box(place.left, middle - place.high / 2, long, place.high, ink))
+        pen.write(value, at, middle + 10 - 19 * (len(value) - 1), 38, place.value_size, 700, "ink")
+        y += tall + place.gap
+    return max(y - place.gap, 0.0)
 
 
-def _value_text(value: str, unit: str) -> str:
-    return f"{value}{unit}" if unit in ("%", "℃") else f"{value} {unit}".strip()
+def _value_text(value: str, unit: str, close: bool = False) -> str:
+    if unit in ("%", "℃") or (close and value[-1:].isdigit() and _KOREAN.match(unit)):
+        return f"{value}{unit}"
+    return f"{value} {unit}".strip()

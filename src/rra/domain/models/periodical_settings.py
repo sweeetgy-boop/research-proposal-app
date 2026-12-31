@@ -51,6 +51,8 @@ class Palette(_Config):
     soft: Color  # 도해의 옅은 모양
     on_dark: Color  # 어두운 상자 위의 글
     dark_accent: Color  # 어두운 상자 위의 강조
+    # 분야 쪽에서 강조하지 않는 막대 — 값을 글로도 적으므로 대비를 따지지 않는다. 비면 soft
+    calm: Color | Literal[""] = ""
 
 
 class ConditionSpec(_Config):

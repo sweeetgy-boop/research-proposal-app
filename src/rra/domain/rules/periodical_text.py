@@ -39,12 +39,14 @@ from rra.domain.models.periodical_content import (
     WeeklyContent,
 )
 from rra.domain.models.periodical_diagram import (
+    Bar,
     Bars,
     BeforeAfter,
     Diagram,
     Flow,
     Measure,
     Principle,
+    Side,
 )
 from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, PeriodicalSettings
 from rra.domain.rules import edit_measures
@@ -336,7 +338,9 @@ def _parts(d: Diagram) -> tuple[int, list[str], list[str], list[Measure]]:
 
 def diagram_texts(d: Diagram) -> list[str]:
     _, labels, notes, _ = _parts(d)
-    sides = (d.before, d.after) if isinstance(d, BeforeAfter) else ()
+    sides: Sequence[Side | Bar] = (d.before, d.after) if isinstance(d, BeforeAfter) else ()
+    if isinstance(d, Bars):
+        sides = d.bars
     about = [f"{s.about} {s.measure.text}".strip() for s in sides if s.about]
     return [d.title, d.caption, d.condition, *labels, *notes, *about]
 
