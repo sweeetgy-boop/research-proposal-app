@@ -2745,6 +2745,620 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/periodicals/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Schedule */
+        get: operations["periodical_schedule_v1_periodicals_schedule_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Notify */
+        put: operations["periodical_notify_v1_periodicals_notify_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical About */
+        get: operations["periodical_about_v1_periodicals_about_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Periods */
+        get: operations["periodical_periods_v1_periodicals_periods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical List */
+        get: operations["periodical_list_v1_periodicals_get"];
+        put?: never;
+        /** Periodical Open */
+        post: operations["periodical_open_v1_periodicals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical One */
+        get: operations["periodical_one_v1_periodicals__issue_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/images/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Image */
+        get: operations["periodical_image_v1_periodicals__issue_id__images__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Pages */
+        get: operations["periodical_pages_v1_periodicals__issue_id__pages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Pdf */
+        get: operations["periodical_pdf_v1_periodicals__issue_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/hwpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Hwpx */
+        get: operations["periodical_hwpx_v1_periodicals__issue_id__hwpx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Find */
+        post: operations["periodical_find_v1_periodicals__issue_id__ai_find_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Plan */
+        post: operations["periodical_plan_v1_periodicals__issue_id__ai_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Write */
+        post: operations["periodical_write_v1_periodicals__issue_id__ai_write_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Topics */
+        post: operations["periodical_topics_v1_periodicals__issue_id__ai_topics_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Paint */
+        post: operations["periodical_paint_v1_periodicals__issue_id__ai_cover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Compare */
+        post: operations["periodical_compare_v1_periodicals__issue_id__ai_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Enter */
+        post: operations["periodical_enter_v1_periodicals__issue_id__ai_items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/items/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Retitle */
+        put: operations["periodical_retitle_v1_periodicals__issue_id__items__item__put"];
+        post?: never;
+        /** Periodical Remove */
+        delete: operations["periodical_remove_v1_periodicals__issue_id__items__item__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Progress */
+        get: operations["periodical_progress_v1_periodicals__issue_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Stop */
+        post: operations["periodical_stop_v1_periodicals__issue_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/picks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Picks */
+        put: operations["periodical_picks_v1_periodicals__issue_id__picks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/weeks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Weeks */
+        put: operations["periodical_weeks_v1_periodicals__issue_id__weeks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/weeks/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Keep Weeks */
+        put: operations["periodical_keep_weeks_v1_periodicals__issue_id__weeks_kept_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/as-of": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical As Of */
+        put: operations["periodical_as_of_v1_periodicals__issue_id__as_of_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Layout */
+        put: operations["periodical_layout_v1_periodicals__issue_id__layout_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/items/{item}/field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Field */
+        put: operations["periodical_field_v1_periodicals__issue_id__items__item__field_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/lowered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Put Back */
+        put: operations["periodical_put_back_v1_periodicals__issue_id__lowered_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Choose Plan */
+        put: operations["periodical_choose_plan_v1_periodicals__issue_id__plan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Cover */
+        put: operations["periodical_cover_v1_periodicals__issue_id__cover_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Content */
+        put: operations["periodical_content_v1_periodicals__issue_id__content_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Proposal */
+        put: operations["periodical_proposal_v1_periodicals__issue_id__proposals_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/compared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Compared */
+        put: operations["periodical_compared_v1_periodicals__issue_id__compared_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Name */
+        put: operations["periodical_name_v1_periodicals__issue_id__names_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Check */
+        post: operations["periodical_check_v1_periodicals__issue_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Fix */
+        post: operations["periodical_fix_v1_periodicals__issue_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Reopen */
+        post: operations["periodical_reopen_v1_periodicals__issue_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans/ai/from-proposal": {
         parameters: {
             query?: never;
@@ -3605,6 +4219,145 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AheadLine
+         * @description 앞으로 볼 일정 — 실린 자료에 적힌 날짜만.
+         */
+        AheadLine: {
+            /**
+             * When
+             * @default
+             */
+            when?: string;
+            text?: components["schemas"]["Sentence"];
+        };
+        /**
+         * AiProposal
+         * @description AI 가 낸 제안 — 담당자가 확인(`checked`)해야 확정할 수 있다. 글을 고치면 확인이 풀린다.
+         */
+        AiProposal: {
+            /** Id */
+            id: string;
+            /**
+             * Heading
+             * @default
+             */
+            heading?: string;
+            /** Sentences */
+            sentences?: components["schemas"]["Sentence"][];
+            /**
+             * Ai Proposal
+             * @default true
+             * @constant
+             */
+            ai_proposal?: true;
+            /**
+             * Checked
+             * @default false
+             */
+            checked?: boolean;
+        };
+        /** Bar */
+        Bar: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /**
+             * About
+             * @default
+             */
+            about?: string;
+            measure?: components["schemas"]["Measure"];
+            /**
+             * Strong
+             * @default false
+             */
+            strong?: boolean;
+        };
+        /**
+         * Bars
+         * @description 막대 — 단위가 같은 값끼리.
+         */
+        Bars: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /**
+             * Condition
+             * @default
+             */
+            condition?: string;
+            /** Sources */
+            sources?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "bars";
+            /** Bars */
+            bars?: components["schemas"]["Bar"][];
+        };
+        /**
+         * BeforeAfter
+         * @description 전후 비교 — 왼쪽과 오른쪽.
+         */
+        BeforeAfter: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /**
+             * Condition
+             * @default
+             */
+            condition?: string;
+            /** Sources */
+            sources?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "before_after";
+            before?: components["schemas"]["Side"];
+            after?: components["schemas"]["Side"];
+        };
+        /**
+         * BigFigure
+         * @description 큰 숫자. `measure` 는 `item` 의 facts 에 있는 값, 없으면 짧은 낱말 `word`.
+         */
+        BigFigure: {
+            /**
+             * Item
+             * @default
+             */
+            item?: string | "";
+            measure?: components["schemas"]["Measure"];
+            /**
+             * Word
+             * @default
+             */
+            word?: string;
+        };
+        /**
          * Budget
          * @description 1-나 소요예산(추정액). 사용자 입력 전용 — LLM 이 만들지 않고 프롬프트에도 넣지 않는다.
          */
@@ -3797,6 +4550,51 @@ export interface components {
              * @default
              */
             ai_worsen?: string;
+        };
+        /**
+         * DayLine
+         * @description 흐름표의 한 줄 — 날짜와 소식.
+         */
+        DayLine: {
+            /** Day */
+            day?: string | null;
+            text?: components["schemas"]["Sentence"];
+            /**
+             * Strong
+             * @default false
+             */
+            strong?: boolean;
+            /**
+             * Happened
+             * @default false
+             */
+            happened?: boolean;
+        };
+        /**
+         * DeepArticle
+         * @description 심층 주제 두 쪽 — 앞쪽은 글과 단계 상자, 뒤쪽은 도해와 짧은 글.
+         */
+        DeepArticle: {
+            /**
+             * Field
+             * @default
+             */
+            field?: string;
+            /**
+             * About
+             * @default
+             */
+            about?: string;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+            /** Stages */
+            stages?: components["schemas"]["Stage"][];
+            /** Diagrams */
+            diagrams?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"])[];
+            dark?: components["schemas"]["NoteBlock"];
+            /** Notes */
+            notes?: components["schemas"]["NoteBlock"][];
         };
         /**
          * DiagnoseEditIn
@@ -4251,6 +5049,37 @@ export interface components {
             screen?: string;
         };
         /**
+         * FieldPage
+         * @description 분야 한 쪽 — 주간과 월간이 같은 틀을 쓴다. 빈 칸은 찍지 않는다.
+         */
+        FieldPage: {
+            /** Field */
+            field: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            summary?: components["schemas"]["Sentence"];
+            figure?: components["schemas"]["BigFigure"];
+            /** Figure Note */
+            figure_note?: components["schemas"]["Sentence"][];
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+            /** Diagram */
+            diagram?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"]) | null;
+            /** Others */
+            others?: components["schemas"]["NewsRow"][];
+            /** Elsewhere */
+            elsewhere?: components["schemas"]["SeenElsewhere"][];
+            /** Past */
+            past?: components["schemas"]["PastNews"][];
+            /** Ahead */
+            ahead?: components["schemas"]["AheadLine"][];
+            meaning?: components["schemas"]["AiProposal"] | null;
+        };
+        /**
          * FigureActionIn
          * @description POST /v1/runs/{id}/figures/{fid} — 그림 카드 동작 ([G]). words→request, texts→texts 필수.
          */
@@ -4333,6 +5162,50 @@ export interface components {
             version?: number | null;
         };
         /**
+         * Flow
+         * @description 흐름 — 왼쪽에서 오른쪽으로 이어지는 단계.
+         */
+        Flow: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /**
+             * Condition
+             * @default
+             */
+            condition?: string;
+            /** Sources */
+            sources?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "flow";
+            /** Steps */
+            steps?: components["schemas"]["FlowStep"][];
+        };
+        /** FlowStep */
+        FlowStep: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            measure?: components["schemas"]["Measure"];
+        };
+        /**
          * GridOut
          * @description 묶음의 격자 (domain/rules/photos.GroupLayout) — 폭은 본문 폭 대비 비율.
          */
@@ -4362,6 +5235,18 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Highlight
+         * @description '한눈에' 의 한 줄 — 큰 숫자, 제목, 한두 문장.
+         */
+        Highlight: {
+            /** Id */
+            id: string;
+            figure?: components["schemas"]["BigFigure"];
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
         };
         /**
          * IdeaIn
@@ -4431,10 +5316,91 @@ export interface components {
              */
             text?: string;
         };
+        /**
+         * LeadArticle
+         * @description 핵심 기사 — 제목, 짧은 글, 도해 하나, 큰 숫자와 설명, 우리 연구원에 주는 의미.
+         */
+        LeadArticle: {
+            /**
+             * Field
+             * @default
+             */
+            field?: string;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+            /** Diagram */
+            diagram?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"]) | null;
+            figure?: components["schemas"]["BigFigure"];
+            /** Figure Note */
+            figure_note?: components["schemas"]["Sentence"][];
+            meaning?: components["schemas"]["AiProposal"];
+        };
         /** LocalApplyIn */
         LocalApplyIn: {
             /** Base Version */
             base_version?: number | null;
+        };
+        /**
+         * Measure
+         * @description 출처에 있는 값 하나 — 글자 그대로("42"·"km"). 셈하거나 환산하지 않는다.
+         */
+        Measure: {
+            /**
+             * Value
+             * @default
+             */
+            value?: string;
+            /**
+             * Unit
+             * @default
+             */
+            unit?: string;
+        };
+        /**
+         * MonthFlow
+         * @description 3쪽 한 달의 흐름 — 월~일로 자르면 4~6주다.
+         */
+        MonthFlow: {
+            /** Lead */
+            lead?: components["schemas"]["Sentence"][];
+            /** Weeks */
+            weeks?: components["schemas"]["WeekRow"][];
+        };
+        /** MonthlyContent */
+        MonthlyContent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "monthly";
+            /**
+             * Hand Edited
+             * @default false
+             */
+            hand_edited?: boolean;
+            /** Highlights */
+            highlights?: components["schemas"]["Highlight"][];
+            /**
+             * Accent
+             * @default
+             */
+            accent?: string;
+            flow?: components["schemas"]["MonthFlow"];
+            deep?: components["schemas"]["DeepArticle"];
+            /** News */
+            news?: components["schemas"]["NewsRow"][];
+            /** Field Pages */
+            field_pages?: components["schemas"]["FieldPage"][];
+            /** Insights */
+            insights?: components["schemas"]["Sentence"][];
+            /**
+             * Insights Checked
+             * @default false
+             */
+            insights_checked?: boolean;
+            /** Proposals */
+            proposals?: components["schemas"]["ProjectProposal"][];
         };
         /** Nature */
         Nature: {
@@ -4448,6 +5414,44 @@ export interface components {
              * @enum {string}
              */
             origin?: "ai" | "user";
+        };
+        /**
+         * NewsRow
+         * @description 분야별 소식 한 칸. `lane`·`field` 는 설정의 id.
+         */
+        NewsRow: {
+            /** Id */
+            id: string;
+            /**
+             * Lane
+             * @default
+             */
+            lane?: string;
+            /**
+             * Field
+             * @default
+             */
+            field?: string;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+        };
+        /**
+         * NoteBlock
+         * @description 5쪽의 짧은 글 상자. `limit` 은 한계나 반대되는 결과를 담았다는 표시 — 하나도 없으면
+         *     담당자에게 "찾지 못함"이라고 알린다.
+         */
+        NoteBlock: {
+            /** Id */
+            id: string;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+            /**
+             * Limit
+             * @default false
+             */
+            limit?: boolean;
         };
         /** OutcomesApplyIn */
         OutcomesApplyIn: {
@@ -4510,6 +5514,36 @@ export interface components {
             project_id?: string | null;
         };
         /**
+         * PastNews
+         * @description 지난 소식 — 앞서 확정된 호에 실린 것을 원래 날짜와 함께 옮긴다. 새 소식이 아니다.
+         */
+        PastNews: {
+            /** Issue */
+            issue: string;
+            /**
+             * Issue Label
+             * @default
+             */
+            issue_label?: string;
+            /** Published */
+            published?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Outlet
+             * @default
+             */
+            outlet?: string;
+            /**
+             * Url
+             * @default
+             */
+            url?: string;
+        };
+        /**
          * PatentsCheckIn
          * @description 고치는 중인(저장 전) 명세서 글 — 비우면 저장된 글을 점검한다.
          */
@@ -4567,6 +5601,228 @@ export interface components {
              * @default
              */
             name?: string;
+        };
+        /** PeriodicalAsOfIn */
+        PeriodicalAsOfIn: {
+            /** Base Version */
+            base_version: number;
+            /** On */
+            on: boolean;
+        };
+        /** PeriodicalComparedIn */
+        PeriodicalComparedIn: {
+            /** Base Version */
+            base_version: number;
+            /** Keys */
+            keys: string[];
+            /** Checked */
+            checked: boolean;
+        };
+        /** PeriodicalContentIn */
+        PeriodicalContentIn: {
+            /** Base Version */
+            base_version: number;
+            /** Content */
+            content: components["schemas"]["WeeklyContent"] | components["schemas"]["MonthlyContent"];
+        };
+        /** PeriodicalCoverIn */
+        PeriodicalCoverIn: {
+            /** Base Version */
+            base_version: number;
+            /** Topic */
+            topic?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Image */
+            image?: string | null;
+            /** Palette */
+            palette?: string | null;
+            strip?: components["schemas"]["Strip"] | null;
+        };
+        /** PeriodicalEntryIn */
+        PeriodicalEntryIn: {
+            /** Base Version */
+            base_version: number;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Outlet */
+            outlet: string;
+            /** Published */
+            published: string;
+            /** Lane */
+            lane: string;
+            /**
+             * Field
+             * @default
+             */
+            field?: string;
+            /**
+             * Why
+             * @default
+             */
+            why?: string;
+            /**
+             * Text
+             * @default
+             */
+            text?: string;
+            /**
+             * Replace
+             * @default false
+             */
+            replace?: boolean;
+        };
+        /** PeriodicalFieldIn */
+        PeriodicalFieldIn: {
+            /** Base Version */
+            base_version: number;
+            /** Field */
+            field: string;
+            /** Tags */
+            tags?: string[];
+            /** Related */
+            related?: string[];
+        };
+        /** PeriodicalFindIn */
+        PeriodicalFindIn: {
+            /**
+             * More
+             * @default false
+             */
+            more?: boolean;
+        };
+        /** PeriodicalKeepIn */
+        PeriodicalKeepIn: {
+            /** Base Version */
+            base_version: number;
+            /** Issues */
+            issues: string[];
+        };
+        /** PeriodicalLayoutIn */
+        PeriodicalLayoutIn: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Layout
+             * @enum {string}
+             */
+            layout: "" | "fields6";
+        };
+        /** PeriodicalNameIn */
+        PeriodicalNameIn: {
+            /** Base Version */
+            base_version: number;
+            /** Key */
+            key: string;
+            /** Checked */
+            checked: boolean;
+        };
+        /** PeriodicalNewIn */
+        PeriodicalNewIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "weekly" | "monthly";
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+        };
+        /** PeriodicalNotifyIn */
+        PeriodicalNotifyIn: {
+            /** On */
+            on: boolean;
+        };
+        /** PeriodicalPicksIn */
+        PeriodicalPicksIn: {
+            /** Base Version */
+            base_version: number;
+            /** Picks */
+            picks: string[];
+            /**
+             * Lead
+             * @default
+             */
+            lead?: string;
+        };
+        /** PeriodicalPlanIn */
+        PeriodicalPlanIn: {
+            /** Base Version */
+            base_version: number;
+            /** Picks */
+            picks: string[];
+            /**
+             * Topic
+             * @default
+             */
+            topic?: string;
+        };
+        /** PeriodicalProposalIn */
+        PeriodicalProposalIn: {
+            /** Base Version */
+            base_version: number;
+            /** Slot */
+            slot: string;
+            /** Checked */
+            checked: boolean;
+        };
+        /** PeriodicalPutBackIn */
+        PeriodicalPutBackIn: {
+            /** Base Version */
+            base_version: number;
+            /** Piece */
+            piece: string;
+        };
+        /** PeriodicalTitleIn */
+        PeriodicalTitleIn: {
+            /** Base Version */
+            base_version: number;
+            /** Title */
+            title: string;
+        };
+        /** PeriodicalVersionIn */
+        PeriodicalVersionIn: {
+            /** Base Version */
+            base_version: number;
+        };
+        /** PeriodicalWeekIn */
+        PeriodicalWeekIn: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "" | "find" | "skip";
+        };
+        /** PeriodicalWeeksIn */
+        PeriodicalWeeksIn: {
+            /** Base Version */
+            base_version: number;
+            /** Weeks */
+            weeks: components["schemas"]["PeriodicalWeekIn"][];
+        };
+        /** PeriodicalWriteIn */
+        PeriodicalWriteIn: {
+            /**
+             * Replace
+             * @default false
+             */
+            replace?: boolean;
+            /**
+             * Fill
+             * @default false
+             */
+            fill?: boolean;
         };
         /** PersonIn */
         PersonIn: {
@@ -5394,6 +6650,75 @@ export interface components {
             mail_off?: boolean;
         };
         /**
+         * Principle
+         * @description 원리 — 상태마다 한 줄.
+         */
+        Principle: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /**
+             * Condition
+             * @default
+             */
+            condition?: string;
+            /** Sources */
+            sources?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "principle";
+            /** Rows */
+            rows?: components["schemas"]["PrincipleRow"][];
+        };
+        /**
+         * PrincipleRow
+         * @description 원리의 한 상태 — 왼쪽에 이름과 설명, 오른쪽에 모양과 화살표, 그 위에 상태.
+         */
+        PrincipleRow: {
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /**
+             * State
+             * @default
+             */
+            state?: string;
+            /**
+             * Arrows
+             * @default none
+             * @enum {string}
+             */
+            arrows?: "none" | "in" | "out" | "left" | "right";
+            /**
+             * Shape
+             * @default straight
+             * @enum {string}
+             */
+            shape?: "straight" | "bent" | "gap";
+            /**
+             * Tone
+             * @default neutral
+             * @enum {string}
+             */
+            tone?: "neutral" | "warm" | "cool";
+        };
+        /**
          * ProblemCard
          * @description 문제 정의 카드 한 장.
          */
@@ -5478,6 +6803,43 @@ export interface components {
             started_on?: string | null;
             /** Due On */
             due_on?: string | null;
+        };
+        /**
+         * ProjectProposal
+         * @description 과제 제안 — 근거에는 출처가 있어야 한다. 할 일과 쓰임은 제안이라 출처가 없어도 되지만, 그
+         *     안의 수는 근거가 가리킨 소식의 것이어야 한다.
+         */
+        ProjectProposal: {
+            /** Id */
+            id: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /** Basis */
+            basis?: components["schemas"]["Sentence"][];
+            /**
+             * Work
+             * @default
+             */
+            work?: string;
+            /**
+             * Use
+             * @default
+             */
+            use?: string;
+            /**
+             * Ai Proposal
+             * @default true
+             * @constant
+             */
+            ai_proposal?: true;
+            /**
+             * Checked
+             * @default false
+             */
+            checked?: boolean;
         };
         /**
          * PromoConfirmIn
@@ -6073,10 +7435,41 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * SeenElsewhere
+         * @description 다른 쪽(핵심 기사·심층 주제)에 쓴 소식 — 분야 쪽에는 한 줄과 쪽 번호만 적는다.
+         */
+        SeenElsewhere: {
+            text?: components["schemas"]["Sentence"];
+            /**
+             * Where
+             * @default lead
+             * @enum {string}
+             */
+            where?: "lead" | "deep";
+        };
         /** SelfCheckIn */
         SelfCheckIn: {
             /** Run Id */
             run_id: string;
+        };
+        /** Sentence */
+        Sentence: {
+            /**
+             * Text
+             * @default
+             */
+            text?: string;
+            /** Sources */
+            sources?: string[];
+            /**
+             * By
+             * @default ai
+             * @enum {string}
+             */
+            by?: "ai" | "person";
+            /** Bold */
+            bold?: string[];
         };
         /**
          * SentenceEdit
@@ -6163,6 +7556,22 @@ export interface components {
             /** Memo */
             memo?: string | null;
         };
+        /** Side */
+        Side: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * About
+             * @default
+             */
+            about?: string;
+            measure?: components["schemas"]["Measure"];
+            /** Lines */
+            lines?: string[];
+        };
         /**
          * SimilarChoice
          * @description ② 유사과제 행 하나에 대한 제안자 선택 — [유사함] similar / [관련 없음] unrelated.
@@ -6211,6 +7620,35 @@ export interface components {
             /** Bullets */
             bullets?: string[];
         };
+        /**
+         * Stage
+         * @description 4쪽 단계 상자. 이름과 설명은 사례들의 출처를 바탕으로 한다.
+         */
+        Stage: {
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /** Cases */
+            cases?: components["schemas"]["StageCase"][];
+        };
+        /** StageCase */
+        StageCase: {
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+            text?: components["schemas"]["Sentence"];
+        };
         /** StatusIn */
         StatusIn: {
             /**
@@ -6218,6 +7656,23 @@ export interface components {
              * @enum {string}
              */
             status: "seen" | "done";
+        };
+        /**
+         * Strip
+         * @description 2쪽 머리 띠를 표지 그림의 어디에서 자를지 — CSS `background-position` 과 같은 비율
+         *     (0 은 왼쪽·위, 1 은 오른쪽·아래 끝). 비우면 그 종류의 기본 자리.
+         */
+        Strip: {
+            /**
+             * X
+             * @default 0.5
+             */
+            x?: number;
+            /**
+             * Y
+             * @default 0.5
+             */
+            y?: number;
         };
         /**
          * StructureIn
@@ -6272,6 +7727,51 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WeekRow */
+        WeekRow: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Issue
+             * @default
+             */
+            issue?: string;
+            /** Lines */
+            lines?: components["schemas"]["DayLine"][];
+        };
+        /** WeeklyContent */
+        WeeklyContent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "weekly";
+            /**
+             * Hand Edited
+             * @default false
+             */
+            hand_edited?: boolean;
+            /** Highlights */
+            highlights?: components["schemas"]["Highlight"][];
+            /**
+             * Accent
+             * @default
+             */
+            accent?: string;
+            lead?: components["schemas"]["LeadArticle"];
+            /** News */
+            news?: components["schemas"]["NewsRow"][];
+            /** Field Pages */
+            field_pages?: components["schemas"]["FieldPage"][];
         };
         /**
          * WorkingIn
@@ -11727,6 +13227,1307 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_schedule_v1_periodicals_schedule_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    periodical_notify_v1_periodicals_notify_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalNotifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_about_v1_periodicals_about_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    periodical_periods_v1_periodicals_periods_get: {
+        parameters: {
+            query?: {
+                kind?: "weekly" | "monthly";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_list_v1_periodicals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    periodical_open_v1_periodicals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalNewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_one_v1_periodicals__issue_id__get: {
+        parameters: {
+            query?: {
+                edition?: number | null;
+            };
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_image_v1_periodicals__issue_id__images__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_pages_v1_periodicals__issue_id__pages_get: {
+        parameters: {
+            query?: {
+                edition?: number | null;
+            };
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_pdf_v1_periodicals__issue_id__pdf_get: {
+        parameters: {
+            query?: {
+                edition?: number | null;
+            };
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_hwpx_v1_periodicals__issue_id__hwpx_get: {
+        parameters: {
+            query?: {
+                edition?: number | null;
+            };
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_find_v1_periodicals__issue_id__ai_find_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalFindIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_plan_v1_periodicals__issue_id__ai_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_write_v1_periodicals__issue_id__ai_write_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalWriteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_topics_v1_periodicals__issue_id__ai_topics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_paint_v1_periodicals__issue_id__ai_cover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_compare_v1_periodicals__issue_id__ai_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_enter_v1_periodicals__issue_id__ai_items_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalEntryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_retitle_v1_periodicals__issue_id__items__item__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalTitleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_remove_v1_periodicals__issue_id__items__item__delete: {
+        parameters: {
+            query: {
+                base_version: number;
+            };
+            header?: never;
+            path: {
+                issue_id: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_progress_v1_periodicals__issue_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_stop_v1_periodicals__issue_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_picks_v1_periodicals__issue_id__picks_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalPicksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_weeks_v1_periodicals__issue_id__weeks_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalWeeksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_keep_weeks_v1_periodicals__issue_id__weeks_kept_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalKeepIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_as_of_v1_periodicals__issue_id__as_of_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalAsOfIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_layout_v1_periodicals__issue_id__layout_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalLayoutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_field_v1_periodicals__issue_id__items__item__field_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalFieldIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_put_back_v1_periodicals__issue_id__lowered_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalPutBackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_choose_plan_v1_periodicals__issue_id__plan_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalPlanIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_cover_v1_periodicals__issue_id__cover_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalCoverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_content_v1_periodicals__issue_id__content_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalContentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_proposal_v1_periodicals__issue_id__proposals_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalProposalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_compared_v1_periodicals__issue_id__compared_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalComparedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_name_v1_periodicals__issue_id__names_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalNameIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_check_v1_periodicals__issue_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_fix_v1_periodicals__issue_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalVersionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_reopen_v1_periodicals__issue_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalVersionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
