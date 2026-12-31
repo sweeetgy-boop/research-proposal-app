@@ -73,7 +73,7 @@ async def test_the_schedule_command_gets_the_same_comparing_ai(tmp_path, cut_off
     settings = real(tmp_path)
     path = tmp_path / "config" / "periodicals.yaml"
     text, n = re.subn(
-        r"(?m)^(  (?:weekly|monthly): \{enabled:) false", r"\1 true", path.read_text("utf-8")
+        r"(?m)^(  (?:weekly|monthly): \{enabled:) \w+", r"\1 true", path.read_text("utf-8")
     )
     assert n == 2
     path.write_text(text, encoding="utf-8")

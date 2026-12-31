@@ -15,6 +15,8 @@ from rra.domain.models.periodical import NewsItem, Period
 from rra.domain.models.periodical_content import Content, MonthlyContent, Sentence
 from rra.domain.models.periodical_diagram import BeforeAfter, Measure, Side
 from rra.domain.rules import periodical_days as days
+from rra.domain.rules.periodical_fields import news_of
+from rra.domain.rules.periodical_fields import slot as field_slot
 from rra.domain.rules.periodical_layout import notes_of, slots
 
 _N = r"\d[\d,]*(?:\.\d+)?(?:\s?[만억조천])?"
@@ -112,6 +114,9 @@ def _lines(content: Content) -> Iterator[tuple[str, Sentence]]:
         rows += [("lead.body", s) for s in content.lead.body]
     for r in content.news:
         rows += [(f"news.{r.id}", s) for s in (r.title, *r.body)]
+    for p in content.field_pages:
+        rows += [(field_slot(p, "summary"), p.summary)]
+        rows += [(name, s) for name, title, body in news_of(p) for s in (title, *body)]
     return ((names.get(slot, "글"), s) for slot, s in rows if s.text and s.by == "ai")
 
 

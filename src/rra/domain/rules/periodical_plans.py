@@ -101,6 +101,10 @@ def missing(content: Content, read: Mapping[str, str]) -> list[tuple[str, str]]:
     else:
         blocks.append(("핵심 기사", content.lead.title, content.lead.body))
     blocks += [("분야별 소식", r.title, r.body) for r in content.news]
+    for p in content.field_pages:
+        name = p.label or p.field
+        blocks.append((name, p.title, p.body))
+        blocks += [(f"{name} 그 밖의 소식", r.title, r.body) for r in p.others]
     out = []
     if isinstance(content, MonthlyContent):
         lines = [x.text for w in content.flow.weeks for x in w.lines if x.text.by == "ai"]

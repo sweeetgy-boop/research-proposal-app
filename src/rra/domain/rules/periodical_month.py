@@ -23,6 +23,7 @@ from rra.domain.models.periodical_content import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_choice as choice
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_period import MonthWeek, Span
@@ -203,10 +204,11 @@ def picks(
     fresh = done.items[collected:found]
     auto = [i.id for i in done.items[:collected]]
     spans = {w.start: w for w in periods.weeks_of(done.period)}
+    ids = [f.id for f in fields.written_fields(cfg, done)]
     for w in weeks:
         if w.choice == "find" and (week := spans.get(w.start)):
             own = [i for i in fresh if periods.within(i.published, week)]
-            auto += choice.default_picks(own, cfg)
+            auto += choice.default_picks(own, cfg, ids, 1)
     have, seen = {i.id for i in done.items}, {i.id for i in before.items}
     kept = [p for p in before.picks if p in have]
     return kept + [i for i in auto if not (before.picks and i in seen) and i not in kept]

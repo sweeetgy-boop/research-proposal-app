@@ -23,6 +23,7 @@ def writer(parts, cfg):
             lead_prompt=named("periodical_lead"),
             topics_prompt=named("periodical_topics"),
             plan_prompt=named("periodical_plan"),
+            field_prompt=named("periodical_field"),
         ),
         MonthlyPrompts(
             rules=named("periodical_month"),
@@ -36,6 +37,29 @@ def writer(parts, cfg):
         build_llm_cost_meter(parts.settings),
         cfg,
     )
+
+
+def studies(parts, cfg, sources, writer):
+    """StudyEditorPort — 묻고 다시 묻는 길과 비용 세기는 글쓰기의 것을 함께 쓴다."""
+    from rra.application.usecases.find_studies import StudyEditor, StudyVoices
+
+    named = parts.prompts.named
+    voices = StudyVoices(
+        judge=parts.ask("periodical_summary").argon,
+        write=parts.ask("periodical_write").argon,
+        queries_prompt=named("periodical_study_queries"),
+        judge_prompt=named("periodical_study_judge"),
+        tell_prompt=named("periodical_study_tell"),
+    )
+    return StudyEditor(sources, voices, writer.ask, cfg)
+
+
+def implied(parts, cfg, writer):
+    """ImplierPort — 묻는 길은 글쓰기의 것을 함께 쓴다."""
+    from rra.application.usecases.imply_meaning import ImplyMeaning
+
+    llm = parts.ask("periodical_write").argon
+    return ImplyMeaning(llm, parts.prompts.named("periodical_implied"), writer.ask, cfg)
 
 
 def painter(parts, cfg):

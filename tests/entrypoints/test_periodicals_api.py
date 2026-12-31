@@ -7,6 +7,7 @@ import io
 import json
 import re
 import zipfile
+from datetime import datetime
 
 import pytest
 
@@ -14,6 +15,7 @@ from rra.composition import build_api
 from rra.config_loader import feature_config
 from rra.domain.models.periodical import Fit
 from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules.periodical_schedule import KST, due
 from tests.application.test_periodical_put import ready_file, stored
 from tests.entrypoints.test_api import AUTH, TOKEN
 from tests.entrypoints.test_projects_api import (
@@ -40,14 +42,24 @@ def app(tmp_path):
     return make_app(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
 
 
-def app_with(tmp_path, old: str, new: str):
-    """설정 한 줄을 바꾼 앱."""
-    made = make_settings(tmp_path, turn_on=("periodicals",))
+def app_with(tmp_path, *changes: tuple[str, str], turn_on=("periodicals", "periodicals.monthly")):
+    """설정의 줄을 바꾼 앱 — (정규식, 바꿀 글)."""
+    made = make_settings(tmp_path, turn_on=turn_on)
     path = tmp_path / "config" / "periodicals.yaml"
     text = path.read_text("utf-8")
-    assert text.count(old) == 1
-    path.write_text(text.replace(old, new), "utf-8")
+    for old, new in changes:
+        text, count = re.subn(old, new, text)
+        assert count == 1, old
+    path.write_text(text, "utf-8")
     return build_api(made, sse_poll_sec=0.01, today=lambda: TODAY)
+
+
+def in_shape(new: bool) -> tuple[str, str]:
+    """새 호의 모양 — 저장소의 스위치와 관계없이 시험이 정한다."""
+    return r"(?m)^  research: \w+", f"  research: {str(new).lower()}"
+
+
+SHAPES = pytest.mark.parametrize("new", [False, True], ids=["종전 모양", "새 모양"])
 
 
 async def admin(c) -> dict:
@@ -77,8 +89,9 @@ async def opened(c, h, kind="weekly") -> dict:
     return ok(await c.post(BASE, headers=h, json={"kind": kind, "day": period["start"]}), 201)
 
 
-async def made(c, h, kind="weekly") -> dict:
-    """그 종류의 가장 새 기간을 확정하기 직전까지."""
+async def made(c, h, kind="weekly", *, studies=True) -> dict:
+    """그 종류의 가장 새 기간을 확정하기 직전까지. 새 모양이면 연구 칸과 시사점도 — `studies` 가
+    거짓이면 그 단계는 시험이 스스로 밟는다."""
     one = await opened(c, h, kind)
     url = f"{BASE}/{one['id']}"
 
@@ -100,6 +113,16 @@ async def made(c, h, kind="weekly") -> dict:
         one = await put("plan", one, picks=plan["picks"], topic=plan["topics"][0]["id"])
     await ran("write")
     one = await ran("topics")
+    if studies and one["layout"] == "research6":
+        await ran("studies")
+        for s in ok(await c.get(f"{url}/studies", headers=h))["seats"]:
+            two = [x["id"] for x in s["candidates"] if x["usable"]][:2]
+            ok(await c.put(f"{url}/studies", headers=h, json={"slot": s["slot"], "picks": two}))
+        one = await ran("study-text")
+        if kind == "monthly":
+            one = await ran("implied")
+            rows = ok(await c.get(f"{url}/studies", headers=h))["implied"]["rows"]
+            one = await put("implied", one, picks=[r["id"] for r in rows if r["usable"]][:3])
     one = await put("cover", one, topic=one["cover_work"]["topics"][0]["id"])
     one = await ran("cover")
     assert one["pictures_left"] == 4 and one["cost"]["pictures"] == 2
@@ -116,10 +139,21 @@ async def fixed(c, h, kind="weekly") -> dict:
     return ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
 
 
-async def test_nothing_runs_or_mails_by_itself(tmp_path):
-    """보고서는 켜도 예약 실행은 소유자가 따로 켤 때까지 꺼 둔다."""
-    cfg = feature_config(make_settings(tmp_path), "periodicals", PeriodicalSettings)
-    assert not cfg.schedule.weekly.enabled and not cfg.schedule.monthly.enabled
+async def test_the_app_runs_and_mails_nothing_by_itself(tmp_path, monkeypatch):
+    """예약은 켜져 있어도(소유자 결정 2026-12-31) 앱은 만들지 않는다 — 만드는 것은 launchd 가 부르는
+    명령뿐이다. 앱을 차례의 시각에 띄워도 그대로다. 직원에게 가는 알림은 꺼져 있다."""
+    night = datetime(2027, 1, 11, 1, 0, 5, tzinfo=KST)
+    monkeypatch.setattr("rra.adapters.system.utc_now", lambda: night)
+    made = make_settings(tmp_path)
+    cfg = feature_config(made, "periodicals", PeriodicalSettings)
+    assert cfg.schedule.weekly.enabled and cfg.schedule.monthly.enabled
+    assert not cfg.schedule.staff_notices and due(cfg, night, [])
+    app = build_api(made, sse_poll_sec=0.01, today=lambda: night.date())
+    async with app.router.lifespan_context(app), client_for(app) as c:
+        await asyncio.sleep(0.2)
+        assert ok(await c.get(BASE, headers=await admin(c)))["issues"] == []
+        services = app.state.api_context.services
+        assert services["periodical_schedule"].book.tries() == []
 
 
 async def test_switched_off_the_pages_are_gone(tmp_path):
@@ -128,13 +162,24 @@ async def test_switched_off_the_pages_are_gone(tmp_path):
         assert (await c.get(BASE, headers=await admin(c))).status_code == 404
 
 
+async def test_the_shape_of_a_new_issue_is_the_one_in_the_settings(app):
+    """저장소의 설정 그대로 만든 호는 새 모양이다 — 아래의 시험들이 밟는 길이 운영의 길이다."""
+    async with client_for(app) as c:
+        h = await admin(c)
+        for kind in ("weekly", "monthly"):
+            assert (await opened(c, h, kind))["layout"] == "research6"
+
+
+@SHAPES
 @pytest.mark.parametrize("kind", ["weekly", "monthly"])
-async def test_an_issue_from_finding_to_publishing(app, kind):
+async def test_an_issue_from_finding_to_publishing(tmp_path, kind, new):
+    app = app_with(tmp_path, in_shape(new))
     async with client_for(app) as c, client_for(app) as reader:
         h = await admin(c)
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is True
         done = await fixed(c, h, kind)
         assert (done["status"], done["number"], done["editable"]) == ("fixed", 1, False)
+        assert done["layout"] == ("research6" if new else "")
         # 공용 계정 — 확정본만, 종이에 찍힌 글만
         g = await guest(reader)
         (row,) = ok(await reader.get(BASE, headers=g))["issues"]
@@ -169,7 +214,7 @@ WORKING = {
 
 
 async def test_a_switch_lets_staff_read_a_draft_without_the_working_material(tmp_path):
-    app = app_with(tmp_path, "staff_sees_draft: false", "staff_sees_draft: true")
+    app = app_with(tmp_path, ("staff_sees_draft: false", "staff_sees_draft: true"))
     async with client_for(app) as c, client_for(app) as reader, client_for(app) as guests:
         empty = await opened(c, h := await admin(c), "monthly")
         one = await made(c, h)
@@ -271,7 +316,8 @@ async def test_the_numbers_of_the_source_never_leave_the_server(app):
             assert '"facts"' not in text and "쓸 수 있는 수" not in text
 
 
-async def test_a_draft_turns_to_field_pages_and_back(app):
+async def test_a_draft_turns_to_field_pages_and_back(tmp_path):
+    app = app_with(tmp_path, in_shape(False))
     async with client_for(app) as c:
         h = await admin(c)
         one = await made(c, h)
@@ -327,9 +373,20 @@ def body_for(tail: str) -> dict:
         "/proposals": {"slot": "lead.meaning", "checked": True},
         "/notify": {"on": True},
         "/compared": {"keys": ["0" * 16], "checked": True},
+        "/implied": {"picks": ["i1", "i2"]},
+        "/studies": {"slot": "lead.research", "picks": []},
     }
     plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
-    plain = (*plain, "/stop", "/check", "/notify")
+    plain = (
+        *plain,
+        "/stop",
+        "/check",
+        "/notify",
+        "/studies",
+        "/ai/studies",
+        "/ai/study-text",
+        "/ai/implied",
+    )
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -338,7 +395,7 @@ async def test_every_write_is_refused_to_everyone_but_the_admin(app, login):
     async with client_for(app) as c, client_for(app) as anon:
         g = await login(c)
         found = writes(app)
-        assert len(found) == 28
+        assert len(found) == 33
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -358,11 +415,15 @@ def test_calls_that_ask_ai_are_under_ai(app):
 
     assert "periodicals" in FEATURE_PREFIXES
     under = {p.rsplit("/ai/")[1] for _, p in writes(app) if "/ai/" in p}
-    assert under == {"find", "plan", "write", "topics", "cover", "items", "compare"}
+    assert under == {
+        *("find", "plan", "write", "topics", "cover", "items", "compare"),
+        *("studies", "study-text", "implied"),
+    }
 
 
-async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
-    app = make_app(tmp_path, turn_on=("periodicals", "periodicals.compare"))
+@SHAPES
+async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path, new):
+    app = app_with(tmp_path, in_shape(new), turn_on=("periodicals", "periodicals.compare"))
     async with client_for(app) as c:
         h = await admin(c)
         one = await made(c, h)
@@ -377,7 +438,9 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         assert now["compare"] == {"enabled": True, "needed": 0, "rows": []}
         content = now["content"]
         content["lead"]["title"]["text"] = "점검 방식이 거꾸로 되었다"
-        content["news"][0]["title"]["text"] = "모르는 지침"
+        page = next(p for p in content["field_pages"] if p["title"]["text"]) if new else None
+        (page or content["news"][0])["title"]["text"] = "모르는 지침"
+        slot = f"fields.{page['field']}.main" if page else "news.r1"
         body = {"base_version": now["version"], "content": content}
         now = ok(await c.put(f"{url}/content", headers=h, json=body))
         assert now["compare"]["needed"] == 2
@@ -386,7 +449,7 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         rows = {r["slot"]: r for r in now["compare"]["rows"]}
         assert {k: r["state"] for k, r in rows.items()} == {
             "lead.title": "different",
-            "news.r1": "unknown",
+            slot: "unknown",
         }
         row = rows["lead.title"]
         assert row["by"] == "person" and row["label"] == "핵심 기사 제목" and not row["confirmed"]
@@ -636,7 +699,7 @@ async def test_a_month_tells_fixed_weeks_from_open_drafts(app):
 async def test_studies_and_implications_follow_the_same_rule(tmp_path):
     """연구 칸·시사점도 직원은 확정본만 — 고를 때 적은 것과 자료의 수는
     아무에게도 가지 않는다 (ADR 0150)."""
-    app = app_with(tmp_path, "  for_new: false\n", "  for_new: false\n  research: true\n")
+    app = app_with(tmp_path, in_shape(True))
     desk = app.state.api_context.services["periodicals"]
     file = ready_file()
     fit = Fit(same=True, why="고른 까닭", pro="장점", con="단점")
@@ -656,6 +719,9 @@ async def test_studies_and_implications_follow_the_same_rule(tmp_path):
         content = ok(seen)["content"]
         page = next(p for p in content["field_pages"] if p["field"] == "track")
         assert page["research"]["entries"] and content["implications"]["rows"]
+        told = seen.json()["studies"]  # 출처를 고르는 데 쓴다 — 고를 때의 기록은 없다
+        assert {e["item"] for e in page["research"]["entries"]} <= {s["id"] for s in told}
+        assert not any({"study", "facts", "terms"} & s.keys() for s in told)
         assert not [w for w in working if w in seen.text]
         # 시사점의 "facts" 는 찍는 글이다. 자료의 수는 소식에만 있고 소식에는 그 칸이 없다
         assert seen.json()["items"] and not [i for i in seen.json()["items"] if "facts" in i]
@@ -671,3 +737,102 @@ async def test_studies_and_implications_follow_the_same_rule(tmp_path):
         sheet = ok(seen)["sheet"]
         assert len(sheet["studies"]) == 2 and sheet["feet"] and sheet["content"]["implications"]
         assert not [w for w in working if w in seen.text] and "problems" not in seen.json()
+
+
+async def test_studies_are_found_picked_and_written(tmp_path):
+    app = app_with(tmp_path, in_shape(True))
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await admin(c)
+        hs = await staff(reader)
+        one = await made(c, h, studies=False)
+        assert one["layout"] == "research6" and one["has_studies"]
+        url = f"{BASE}/{one['id']}"
+        seats = ok(await c.get(f"{url}/studies", headers=h))["seats"]
+        assert seats and not any(s["searched"] or s["candidates"] for s in seats)
+        r = await c.post(f"{url}/ai/study-text", headers=h, json={})
+        assert (r.status_code, r.json()["code"]) == (422, "no_picks")
+        ok(await c.post(f"{url}/ai/studies", headers=h, json={}), 202)
+        await waited(c, h, one["id"])
+        seats = ok(await c.get(f"{url}/studies", headers=h))["seats"]
+        first = seats[0]
+        assert first["searched"] and first["failed"][0]["label"] and first["query"]["ko"]
+        row = first["candidates"][0]
+        assert row["fit"]["why"] and row["usable"] and row["line"] and row["url"]
+        r = await c.put(
+            f"{url}/studies", headers=h, json={"slot": first["slot"], "picks": ["c999"]}
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "picks")
+        picks = [x["id"] for x in first["candidates"][:2]]
+        body = {"slot": first["slot"], "picks": picks}
+        now = ok(await c.put(f"{url}/studies", headers=h, json=body))["seats"][0]
+        assert now["picks"] == picks and now["chosen"]
+        ok(await c.post(f"{url}/ai/study-text", headers=h, json={"slot": first["slot"]}), 202)
+        done = await waited(c, h, one["id"])
+        assert done["content"]["lead"]["research"]["entries"]
+        r = await c.post(f"{url}/ai/studies", headers=h, json={"ko": ["말"]})
+        assert (r.status_code, r.json()["code"]) == (422, "no_slot")
+        words = {"slot": first["slot"], "ko": ["새 말"], "topic": "새 주제"}
+        ok(await c.post(f"{url}/ai/studies", headers=h, json=words), 202)
+        await waited(c, h, one["id"])
+        for call in (reader.get(f"{url}/studies", headers=hs),
+                     reader.put(f"{url}/studies", headers=hs, json=body)):  # fmt: skip
+            assert (await call).status_code == 403
+        assert (await reader.get(url)).status_code == 404  # 확정 전에는 없는 호와 같다
+
+
+async def test_implications_are_found_and_picked_but_not_confirmed(tmp_path):
+    app = app_with(tmp_path, in_shape(True))
+    async with client_for(app) as c:
+        one = await made(c, AUTH, "monthly", studies=False)
+        url = f"{BASE}/{one['id']}"
+        assert ok(await c.get(f"{url}/studies", headers=AUTH))["implied"] is None
+        ok(await c.post(f"{url}/ai/implied", headers=AUTH), 202)
+        now = await waited(c, AUTH, one["id"])
+        found = ok(await c.get(f"{url}/studies", headers=AUTH))["implied"]
+        row = found["rows"][0]
+        assert len(row["facts"]) == 2 and row["usable"] and not row["picked"]
+        picks = [r["id"] for r in found["rows"][:3]]
+        body = {"base_version": now["version"], "picks": picks}
+        now = ok(await c.put(f"{url}/implied", headers=AUTH, json=body))
+        rows = now["content"]["implications"]["rows"]
+        assert len(rows) == 3 and not any(r["checked"] for r in rows)
+        r = await c.put(f"{url}/implied", headers=AUTH, json=body)  # 앞 화면의 버전
+        assert r.status_code == 409
+        found = ok(await c.get(f"{url}/studies", headers=AUTH))["implied"]
+        assert [r["id"] for r in found["rows"] if r["picked"]] == picks
+
+
+# ── 비용 (ADR 0153) ──────────────────────────────────────
+@SHAPES
+async def test_the_admin_sees_what_each_issue_cost_and_this_month(tmp_path, new):
+    app = app_with(tmp_path, in_shape(new), (r"notice_cost_usd: [\d.]+", "notice_cost_usd: 0.01"))
+    async with client_for(app) as c:
+        assert ok(await c.get(f"{BASE}/costs", headers=AUTH))["issues"] == []
+        h = await admin(c)
+        one = await made(c, h)
+        assert one["cost"]["total_usd"] > 0.01
+        assert "0.01달러를 넘었습니다" in one["cost"]["notice"]
+        told = ok(await c.get(f"{BASE}/{one['id']}/progress", headers=h))
+        assert told["cost_notice"] == one["cost"]["notice"]
+        got = ok(await c.get(f"{BASE}/costs", headers=h))
+        [row] = got["issues"]
+        assert (row["issue"], row["usd"], row["high"]) == (
+            one["id"],
+            one["cost"]["total_usd"],
+            True,
+        )
+        assert row["usd"] == pytest.approx(sum(k["usd"] for k in row["by_kind"]))
+        assert (got["before_usd"], got["before_note"], got["unread"]) == (0, "", 0)
+        assert got["month_usd"] in (0, row["usd"])  # 앱의 시계는 진짜, 오늘은 시험의 것이다
+        assert set(row) == {
+            *("issue", "exists", "kind_label", "label", "usd", "before_usd"),
+            *("unpriced", "high", "by_kind"),
+        }
+
+
+@pytest.mark.parametrize("login", [staff, guest])
+async def test_costs_are_for_the_admin_only(app, login):
+    async with client_for(app) as c, client_for(app) as anon:
+        await login(c)
+        assert (await c.get(f"{BASE}/costs")).status_code == 403
+        assert (await anon.get(f"{BASE}/costs")).status_code == 401

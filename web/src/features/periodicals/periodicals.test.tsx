@@ -10,6 +10,7 @@ import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from 
 import { Act } from "./Act";
 import { SAVE_MS, type About, type Content, type LaneResult, type Week } from "./api";
 import IssueList from "./IssueList";
+import CostsTab from "./CostsTab";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
 import { laneLine, merge, pictureOffer, placeOf, titleLimit, toConfirm, valueOf, webLink, weekLine, withText } from "./model";
@@ -47,8 +48,8 @@ const row = {
 };
 const schedule = {
   kinds: [
-    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T05:30:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T20:30:00Z", result: "made", result_label: "초안을 만들었습니다", cost_usd: 0.314 } },
-    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", cost_usd: 0 } },
+    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T01:00:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T16:00:00Z", result: "made", result_label: "초안을 만들었습니다", why: "", cost_usd: 0.314 }, missed: null },
+    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", why: "", cost_usd: 0 }, missed: null },
   ],
 };
 const reader = { can_make: false };
@@ -88,14 +89,23 @@ describe("목록", () => {
   it("예약의 다음 시각(한국 시간)과 지난 결과를 보이고, 있는 호로만 잇는다", async () => {
     const { container } = show({}, [{ ...row, published: 0, scheduled: true }]);
     const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
-    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 05:30/);
-    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 05:30, AI 비용 \$0\.31\)/);
+    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 01:00/);
+    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 01:00, AI 비용 \$0\.31\)/);
     expect(box).toHaveTextContent(/꺼져 있습니다.*2031년 2월 — 끝내지 못했습니다/);
     await waitFor(() => expect(within(box).getAllByRole("link")).toHaveLength(1));
     expect(screen.queryByRole("checkbox")).toBeNull(); // 관리자에게는 켜지 않아도 간다
     const list = await screen.findByRole("list", { name: "지난 호 목록" });
     expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
     await expectNoA11yViolations(container);
+  });
+  it("끝내지 못한 까닭과 든 비용, 끝내 만들지 못한 차례를 우리말로 보인다", async () => {
+    const [weekly, monthly] = schedule.kinds as [(typeof schedule.kinds)[0], (typeof schedule.kinds)[0]];
+    const failed = { ...weekly, last: { ...weekly.last, result: "failed", result_label: "끝내지 못했습니다", why: "정해 둔 시간을 넘겨 멈췄습니다.", cost_usd: 1.5 } };
+    const missed = { ...monthly, missed: { label: "2031년 1월", text: "컴퓨터가 꺼져 있었거나 다른 작업이 길어 만들지 못했습니다." } };
+    show({}, [row], { kinds: [failed, missed] });
+    const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(box).toHaveTextContent(/끝내지 못했습니다\. 정해 둔 시간을 넘겨 멈췄습니다\. \(.*AI 비용 \$1\.50\)/);
+    expect(box).toHaveTextContent("2031년 1월 — 컴퓨터가 꺼져 있었거나 다른 작업이 길어 만들지 못했습니다.");
   });
   it("비용 상한에 닿아 멈춘 것과 실패는 눈에 띄고, 만든 것은 아니다", async () => {
     const kind = (result: string, label: string) => ({ ...schedule.kinds[0]!, last: { ...schedule.kinds[0]!.last, result, result_label: label } });
@@ -347,6 +357,27 @@ describe("useDraft", () => {
 });
 
 /** 만드는 화면 — 확정·확인·직접 넣기의 막음과 말 */
+describe("AI 비용", () => {
+  const data = {
+    month: "2031년 3월", month_usd: 1.25, month_unpriced: 1, before_usd: 3, before_note: "언제 썼는지 알 수 없어 넣지 않았습니다.", unread: 2, cap_usd: 10, notice_usd: 5,
+    issues: [
+      { issue: "weekly-20310310", exists: true, kind_label: "주간", label: "2031년 3월 2주", usd: 6.5, before_usd: 3, unpriced: 0, high: true, by_kind: [{ label: "글과 도해", usd: 3.5 }] },
+      { issue: "weekly-20310303", exists: false, kind_label: "주간", label: "2031년 3월 1주", usd: 0.01, before_usd: 0, unpriced: 0, high: false, by_kind: [] },
+    ],
+  };
+  it("이번 달 합계와 기록 전 비용을 나눠 보이고, 호마다 어디에 썼는지 적는다", async () => {
+    mockFetch({ "/v1/periodicals/costs": data } as Parameters<typeof mockFetch>[0]);
+    renderWithProviders(<CostsTab />, { route: "/admin", path: "/admin" });
+    expect(await screen.findByText("이번 달(2031년 3월) 합계")).toBeInTheDocument();
+    expect(screen.getByText(data.before_note)).toBeInTheDocument();
+    expect(screen.getByText(/2줄을 읽지 못해/)).toBeInTheDocument();
+    const [, first, second] = screen.getAllByRole("row");
+    expect(first).toHaveTextContent("$6.50");
+    expect(first).toHaveTextContent("글과 도해 $3.50 · 기록 전 $3.00");
+    expect(within(second!).queryByRole("link")).toBeNull();
+  });
+});
+
 describe("만드는 화면", () => {
   const sentence = (text: string) => ({ text, sources: ["n1"], by: "ai", bold: [] });
   const weekly = {
@@ -364,6 +395,8 @@ describe("만드는 화면", () => {
     steps,
     lanes: [],
     items: [],
+    studies: [] as object[],
+    has_studies: false,
     picks: [],
     lead: "",
     weeks: [],
@@ -372,7 +405,7 @@ describe("만드는 화면", () => {
     cover_work: { topics: [{ id: "t1", title: "주제", subtitle: "", reason: "", palette: "" }], topic: "t1", title: "옛 제목", subtitle: "", image: "", palette: "", strip: null, images: [], drawn: 0 },
     cover_suggested: false,
     pictures_left: 6,
-    cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
+    cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0, total_usd: 0, notice: "" },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
     to_write: [] as string[],
@@ -563,6 +596,71 @@ describe("만드는 화면", () => {
     await open({ [url]: paged });
     await go(/소식 고르기/);
     expect(screen.getByRole("button", { name: "글과 도해 다시 쓰기" })).toHaveAccessibleDescription(/아직 AI가 쓰지 않습니다/);
+  });
+
+  // ── 연구 칸과 시사점 (ADR 0152) ──
+  const studyBox = { topic: "지어낸 주제어", entries: [{ id: "s1", item: "n90", title: sentence("지어낸 연구"), body: [{ text: "지어낸 연구의 글이다.", sources: ["n90"], by: "ai", bold: [] }] }] };
+  const fact = (label: string, text: string) => ({ label, text: sentence(text) });
+  const implication = (id: string, title: string, checked = false) => ({ id, title, reading: "지어낸 해석이다.", facts: [fact("국내", "지어낸 사실이다."), fact("해외", "또 다른 사실이다.")], checked });
+  const candidate = (id: string, title: string, more: object = {}) => ({
+    id, side: "world", title, label: "", line: "지어낸 대학 · 2027. 1. 5.", source_line: "", url: "https://example.com/p", summary: "지어낸 초록이다.",
+    fit: { same: true, why: "둘 다 가상 장치를 다룬다", pro: "", con: "계산만 했다", clear: true, device: { device: "가상 장치", quote: "가상 장치가 핵심이다", item: "n1", title: "", url: "" } }, usable: true, notes: [], written: false, ...more,
+  });
+  const seat = { slot: "fields.vehicle.research", label: "차량", searched: true, stale: false, candidates: [candidate("c1", "첫째 후보"), candidate("c2", "둘째 후보"), candidate("c3", "못 싣는 후보", { usable: false, notes: ["나온 지 6달이 넘지 않은 자료만 실을 수 있습니다."] })], picks: [], chosen: false, query: { topic: "가상 장치", ko: ["가상 장치"], en: ["imaginary device"] }, found: 9, left_out: 6, failed: [{ source: "x", label: "가상 자료원", reason: "no_key" }] };
+  const studied = {
+    ...paged,
+    kind: "monthly",
+    layout: "research6",
+    has_studies: true,
+    studies: [{ id: "n90", title: "지어낸 연구의 원래 제목", url: "https://example.com/p", outlet: "", lane: "overseas" }],
+    content: {
+      ...monthly.content,
+      insights: [],
+      proposals: [],
+      field_pages: [{ ...paged.content.field_pages[0]!, meaning: null, research: studyBox, infographic: null }],
+      implications: { lead: "지어낸 앞말이다.", point: "", rows: [implication("r1", "첫째 시사점"), implication("r2", "둘째 시사점")] },
+    },
+    slots: { "fields.vehicle.research": "차량 연구 칸", "implications.r1": "시사점 1", "implications.r2": "시사점 2" },
+  };
+  const work = { seats: [seat], implied: { lead: "", point: "", rows: ["i1", "i2"].map((id) => ({ id, title: `지어낸 후보 ${id}`, reading: "지어낸 해석이다.", reason: "", facts: [{ label: "국내", text: "지어낸 사실이다.", sources: ["n1"] }], usable: true, notes: [], picked: false })) } };
+  const studying = (more: Record<string, unknown> = {}) => open({ [url]: studied, [`${url}/studies`]: work, ...more });
+
+  it("연구 후보 — 까닭과 함께 보이고, 고른 것과 고친 검색어를 보낸다", async () => {
+    const calls = await studying({ [`POST ${url}/ai/studies`]: { status: "running" } });
+    await go(/고치기/);
+    const box = await screen.findByTestId("seat-fields.vehicle.research");
+    await userEvent.click(within(box).getByText("차량"));
+    expect(box).toHaveTextContent("가상 자료원: 이용 신청이 아직 안 됨");
+    expect(box).toHaveTextContent("“가상 장치가 핵심이다”");
+    expect(within(box).getByRole("checkbox", { name: "고르기 — 못 싣는 후보" })).toBeDisabled();
+    await userEvent.click(within(box).getByRole("checkbox", { name: "고르기 — 첫째 후보" }));
+    await userEvent.click(within(box).getByRole("checkbox", { name: "고르기 — 둘째 후보" }));
+    await userEvent.click(within(box).getByRole("button", { name: "고르기 저장" }));
+    await waitFor(() => expect(sentBody(calls, "/studies")).toEqual({ slot: seat.slot, picks: ["c1", "c2"] }));
+    await userEvent.click(within(box).getByText("검색어를 고쳐 다시 찾기"));
+    await userEvent.type(within(box).getByLabelText(/국문 검색어/), ", 지어낸 말");
+    await userEvent.click(within(box).getByRole("button", { name: "다시 찾기" }));
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/ai/studies"))?.init?.body ?? "{}"))).toEqual({ slot: seat.slot, topic: "가상 장치", ko: ["가상 장치", "지어낸 말"], en: ["imaginary device"] }));
+    await expectNoA11yViolations(box);
+  });
+  it("시사점 — 고른 차례대로 넣고, 넣은 것은 하나씩 확인한다", async () => {
+    const calls = await studying({ [`${url}/implied`]: { ...studied, version: 4 } });
+    await go(/고치기/);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "고르기 — 지어낸 후보 i2" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "고르기 — 지어낸 후보 i1" }));
+    await userEvent.click(screen.getByRole("button", { name: "고른 시사점 넣기" }));
+    await waitFor(() => expect(sentBody(calls, "/implied")).toEqual({ base_version: 3, picks: ["i2", "i1"] }));
+    expect(toConfirm(studied.content as unknown as Content).map((x) => x.slot)).toEqual(["implications.r1", "implications.r2"]);
+    expect(screen.queryByText("시사점과 과제 제안")).toBeNull();
+  });
+  it("연구 칸 — 글을 고치면 저장하지 않은 동안 후보를 바꿀 수 없다", async () => {
+    const calls = await studying({ [`${url}/content`]: { ...studied, version: 4 } });
+    await go(/고치기/);
+    await screen.findByTestId("seat-fields.vehicle.research");
+    fireEvent.change(screen.getByDisplayValue("지어낸 연구의 글이다."), { target: { value: "고친 연구의 글이다." } });
+    expect(screen.getByRole("button", { name: "고른 연구의 글 쓰기" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "저장", hidden: true }));
+    await waitFor(() => expect(sentBody(calls, "/content").content?.field_pages[0].research.entries[0].body[0].text).toBe("고친 연구의 글이다."));
   });
   it("글이 없는 초안은 모양을 바꾸기 전에 글을 쓰게 한다", async () => {
     await open({ [url]: { ...making, content: null, layout: "", can_convert: true } });
@@ -796,6 +894,11 @@ describe("만드는 화면", () => {
     fireEvent.change(within(form).getByLabelText("참고할 본문"), { target: { value: "붙여 넣은 본문" } });
     expect(fixButton()).toBeDisabled();
     expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain("붙여 넣은 본문");
+  });
+  it("비용이 많이 든 호는 만드는 화면에 한 줄로 알린다", async () => {
+    await open({ [url]: { ...making, cost: { ...making.cost, total_usd: 6.2, notice: "이 호에 든 AI 비용이 5달러를 넘었습니다." } } });
+    expect(screen.getByTestId("cost-notice")).toHaveTextContent("5달러를 넘었습니다");
+    expect(screen.getByText(/지금까지 든 AI 비용 \$6\.20/)).toBeInTheDocument();
   });
   it("그림은 스스로 다시 그리지 않는다. 장수와 비용은 서버가 알려 줄 때만 적는다", async () => {
     const calls = await open({ [`${url}/ai/cover`]: problem(503, "잠시 안 됩니다.") }, { pictures_per_round: 2, picture_usd: 0.06 });

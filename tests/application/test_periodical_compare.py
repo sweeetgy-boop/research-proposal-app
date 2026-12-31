@@ -31,10 +31,16 @@ from rra.domain.rules.periodical_compare_plant import is_planted
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.report_checks import Doubt
 from tests.periodical_ai import ScriptedLLM
-from tests.periodicals import OWNER, desk, issue, news, ready, settings
+from tests.periodicals import OWNER, desk, issue, new_shape, news, ready, settings, shape  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("shape")
 CFG = settings()
-ON = CFG.model_copy(update={"compare": CFG.compare.model_copy(update={"enabled": True})})
+
+
+def on():
+    """견주기를 켠 설정 — 모양은 그 시험의 것."""
+    cfg = settings()
+    return cfg.model_copy(update={"compare": cfg.compare.model_copy(update={"enabled": True})})
 
 
 class Compare:
@@ -81,8 +87,8 @@ class Meter:
         yield CostTally(usd=self.usd, calls=1, estimated=1)
 
 
-def comparer(compare, rewrite=None, meter=None, cfg=ON):
-    return PeriodicalComparer(compare, rewrite or Rewrite(), meter or Meter(), cfg)
+def comparer(compare, rewrite=None, meter=None):
+    return PeriodicalComparer(compare, rewrite or Rewrite(), meter or Meter(), on())
 
 
 SOURCE = "가상 정비소 가운데 몇 곳이 새 공구를 써 보았다."
@@ -247,7 +253,7 @@ async def test_a_cancelled_call_is_still_paid():
 
     for meter, want in ((Meter(), (0.02, 0)), (None, (0, 1))):
         spent = Spending()
-        c = PeriodicalComparer(Slow(), Rewrite(), meter, ON)
+        c = PeriodicalComparer(Slow(), Rewrite(), meter, on())
         task = asyncio.create_task(c.written(content("몇 곳이 썼다."), BASE, spent))
         await asyncio.sleep(0.01)
         task.cancel()
@@ -281,13 +287,14 @@ async def test_a_rewrite_with_broken_letters_is_asked_again():
 
 # ── 호의 흐름 ────────────────────────────────────────────
 def on_desk(compare, rewrite=None, meter=None, **more):
-    return desk(settings=ON, comparer=comparer(compare, rewrite, meter), **more)
+    return desk(settings=on(), comparer=comparer(compare, rewrite, meter), **more)
 
 
 async def test_a_written_issue_is_compared_and_only_the_cover_is_left():
     d = on_desk(compare := Compare())
     i = await ready(d)
-    assert len(compare.calls) == 2  # 고른 소식의 요약, 쓴 글
+    # 고른 소식의 요약, 쓴 글. 새 모양은 고른 연구와 그 글도 견준다
+    assert len(compare.calls) == (4 if new_shape() else 2)
     assert i.compared and {c.state for c in i.compared} == {"same"}
     with pytest.raises(CannotFix) as e:
         await d.fix(OWNER, i.id, base_version=i.version)
@@ -369,15 +376,13 @@ async def test_a_wrong_number_still_blocks_after_confirming():
     assert keys
     i = d.confirm_compared(OWNER, i.id, base_version=i.version, keys=keys, checked=True)
     items = [x.model_copy(update={"facts": []}) for x in i.items]
-    found = flow.fix_problems(i.model_copy(update={"items": items}), ON)
+    found = flow.fix_problems(i.model_copy(update={"items": items}), on())
     assert "number" in {p.code for p in found}
 
 
 async def test_what_was_left_out_and_not_compared_is_told():
-    d = on_desk(Compare(["제동 시연"], silent=["베어링"]))
+    d = on_desk(Compare(["제동 시연"], silent=["베어링", "신호 설비"]))
     i = await ready(d)
-    job = d.store.job(i.id)
-    assert job.kind == "topics"
     job = await d.do(OWNER, i.id, Step("write", replace=True))
     told = "\n".join(job.notices)
     assert "자료와 뜻이 달라 뺀 글이 있습니다" in told and "견주지 못한 글이" in told
@@ -432,7 +437,7 @@ async def test_the_cost_of_comparing_is_kept_with_the_issue():
 
 
 async def test_off_is_as_before():
-    d = desk(comparer=comparer(compare := Compare(["가"]), cfg=CFG))
+    d = desk(comparer=comparer(compare := Compare(["가"])))
     i = await ready(d)
     assert not compare.calls and not i.compared and d.compared(i) == ([], 0)
     with pytest.raises(PeriodicalRejected) as e:
@@ -554,7 +559,10 @@ async def on_and_write(d, i):
 
 
 async def test_the_summaries_of_picked_items_are_compared_with_the_body_before_writing():
-    base = await ready(on_desk(Compare()))
+    d = on_desk(Compare())
+    base, _ = d.open(OWNER, "weekly", date(2027, 1, 5))
+    await d.do(OWNER, base.id, Step("find"))
+    base = d.get(base.id)
     said = {x.id: x.summary for x in base.items if x.id in base.picks and x.summary}
     first, *_ = said.values()
     # 한 번 다시 써도 다르면 비운다
@@ -583,19 +591,28 @@ async def test_the_counts_for_measuring():
     assert (n.packs, n.distrusted) == (2, 0) and n.usd == pytest.approx(0.06)
 
 
+def news_of(page):
+    """고쳐 볼 소식 하나 — 종전 모양은 분야별 소식의 첫 줄, 새 모양은 첫 분야 쪽의 대표 소식."""
+    return page.news[0] if page.news else next(p for p in page.field_pages if p.title.text)
+
+
+def with_body(page, body):
+    old = news_of(page)
+    new = old.model_copy(update={"body": body})
+    key = "news" if page.news else "field_pages"
+    return {key: [new if r is old else r for r in getattr(page, key)]}
+
+
 class Loose(FakePeriodicalWriter):
     """첫 문장이 앞말을 받거나 본문이 빈 월간호를 쓴다."""
 
     async def write(self, request, *, spending):
         got = await super().write(request, spending=spending)
-        row, *rest = got.news
-        first = row.body[0]
-        row = row.model_copy(
-            update={"body": [first.model_copy(update={"text": f"또한 {first.text}"})]}
-        )
+        first = news_of(got).body[0]
+        news = with_body(got, [first.model_copy(update={"text": f"또한 {first.text}"})])
         notes = [n.model_copy(update={"body": []}) for n in got.deep.notes]
         deep = got.deep.model_copy(update={"notes": notes})
-        return got.model_copy(update={"news": [row, *rest], "deep": deep})
+        return got.model_copy(update={**news, "deep": deep})
 
 
 class Leaning(FakePeriodicalWriter):
@@ -603,37 +620,36 @@ class Leaning(FakePeriodicalWriter):
 
     async def write(self, request, *, spending):
         got = await super().write(request, spending=spending)
-        row, *rest = got.news
-        first = row.body[0]
+        first = news_of(got).body[0]
         more = first.model_copy(update={"text": f"또한 이번에 {first.text}"})
         bad = first.model_copy(update={"text": f"모든 {first.text}"})
-        return got.model_copy(
-            update={"news": [row.model_copy(update={"body": [bad, more]}), *rest]}
-        )
+        return got.model_copy(update=with_body(got, [bad, more]))
 
 
 @pytest.mark.parametrize("writer", [Loose(), Leaning()])
 async def test_a_month_polished_after_writing_has_nothing_left_to_compare(writer):
     d = on_desk(Compare(["모든"]), writer=writer)
     i = await ready(d, "monthly")
-    assert i.content.news and not i.content.news[0].body[0].text.startswith("또한")
+    assert not news_of(i.content).body[0].text.startswith("또한")
     assert all(n.body for n in i.content.deep.notes)
-    _, left = d.compared(i)
-    assert left == 1  # 표지만
+    _, left = rules.review(i, d._ground(i))
+    # 표지와, 새 모양에서 담당자가 막 고른 시사점만
+    assert {q.slot.split(".")[0] for q in left} - {"implications"} == {"cover"}
 
 
 # ── 월간 — 주간호에서 이미 견준 요약 ─────────────────────────
-async def month_from(weekly_cfg, compare):
+async def month_from(compare, *, weekly_compared):
     """1주의 주간호를 그 설정으로 확정하고, 견주기를 켠 채 나머지 주를 빼고 월간을 쓴다."""
     d = on_desk(compare)
-    comparing, d._comparer = d._comparer, d._comparer if weekly_cfg is ON else None
-    on, d.settings = d.settings, weekly_cfg
+    comparing, compared = d._comparer, d.settings
+    if not weekly_compared:
+        d._comparer, d.settings = None, settings()
     week = await ready(d)
     if d._comparer:
         await d.do(OWNER, week.id, Step("compare"))
         week = d.get(week.id)
     await d.fix(OWNER, week.id, base_version=week.version)
-    d._comparer, d.settings = comparing, on
+    d._comparer, d.settings = comparing, compared
     compare.calls.clear()
     i, _ = d.open(OWNER, "monthly", date(2027, 1, 5))
     weeks = [w.model_copy(update={"choice": "skip"}) for w in d.week_choices(i)]
@@ -649,7 +665,7 @@ async def month_from(weekly_cfg, compare):
 
 
 async def test_a_summary_compared_in_its_weekly_is_not_asked_again_in_the_month():
-    d, i = await month_from(ON, compare := Compare())
+    d, i = await month_from(compare := Compare(), weekly_compared=True)
     said = {x.summary for x in i.items if x.id in i.picks}
     assert said and all(set(call) != said for call in compare.sentences)
     calls = len(compare.calls)  # 월간에서 새로 쓴 글만 — 한 번에 묻는 양에 따라 나뉠 수 있다
@@ -662,7 +678,7 @@ async def test_a_summary_compared_in_its_weekly_is_not_asked_again_in_the_month(
 
 
 async def test_a_summary_from_a_weekly_fixed_without_comparing_is_asked():
-    d, i = await month_from(CFG, compare := Compare())
+    d, i = await month_from(compare := Compare(), weekly_compared=False)
     said = {x.summary for x in i.items if x.id in i.picks}
     assert set(compare.sentences[0]) == said and len(compare.calls) > 1
 

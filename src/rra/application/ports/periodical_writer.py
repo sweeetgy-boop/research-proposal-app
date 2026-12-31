@@ -15,7 +15,7 @@ from typing import Protocol, runtime_checkable
 
 from rra.domain.models.periodical import CoverTopic, FoundItem, MonthPlan, NewsItem, Period
 from rra.domain.models.periodical_content import Content, MonthlyContent
-from rra.domain.models.periodical_settings import Palette
+from rra.domain.models.periodical_settings import FieldSpec, Palette
 
 
 class WriterFailed(Exception):
@@ -26,14 +26,20 @@ class CostCapReached(WriterFailed):
     """이번 일의 비용 상한에 닿아 더 묻지 않았다."""
 
 
+class AiLimitReached(WriterFailed):
+    """AI 의 하루 상한이나 호출 한도에 닿았다."""
+
+
 @dataclass
 class Spending:
-    """일 하나에 든 글쓰기 비용. 구현은 AI 를 부르기 **전에** `check`, 답을 받으면 `add`."""
+    """일 하나에 든 AI 비용. 구현은 AI 를 부르기 **전에** `check`, 답을 받으면 `add`."""
 
     limit_usd: float | None = None
     spent_usd: float = 0
     unpriced: int = 0  # 단가를 몰라 넣지 못한 호출
     estimated: int = 0  # 단가나 사용량을 몰라 넉넉히 어림해 넣은 호출
+    # 돈을 낼 때마다 부른다(None 은 값을 모르는 호출)
+    paid: Callable[[float | None], None] = field(default=lambda _usd: None, repr=False)
 
     @property
     def reached(self) -> bool:
@@ -48,6 +54,7 @@ class Spending:
             self.unpriced += 1
         else:
             self.spent_usd += usd
+        self.paid(usd)
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,8 @@ class WriteRequest:
     parts: Sequence[str] = ()  # 월간 — 이 묶음(`rules/periodical_month_parts`)만. 비면 모두
     have: MonthlyContent | None = None  # 월간 — 이어 쓸 때 이미 있는 글. 고치지 않는다
     written_on: date | None = None  # 쓰는 날 — 이 날 뒤의 일은 아직 일어나지 않았다
+    # 분야마다 한 쪽씩 쓸 분야, 쪽의 차례대로. 비면 옛 모양(`news`·`proposals`)으로 쓴다
+    fields: Sequence[FieldSpec] = ()
     # 일부를 쓰지 못했을 때 화면에 보일 말 — 쓴 데까지는 돌려준다
     tell: Callable[[str], None] = field(default=lambda _said: None, repr=False)
 
@@ -74,10 +83,14 @@ class WriteRequest:
 @runtime_checkable
 class PeriodicalWriterPort(Protocol):
     async def summarize(
-        self, items: Sequence[FoundItem], *, spending: Spending
+        self,
+        items: Sequence[FoundItem],
+        *,
+        spending: Spending,
+        fields: Sequence[FieldSpec] = (),
     ) -> list[ItemSummary | None]:
         """받은 차례대로, 못 한 것은 None. 길이는 items 와 같다. 담당자가 직접 넣은 자료의 본문도
-        이 길로 온다."""
+        이 길로 온다. `fields` 는 나눌 분야 — 비면 설정의 분야 모두."""
         ...
 
     async def write(self, request: WriteRequest, *, spending: Spending) -> Content:

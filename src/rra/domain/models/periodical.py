@@ -310,7 +310,11 @@ class MonthPlan(_Model):
 
 
 # ── 뒤에서 도는 일 ───────────────────────────────────────
-JobKind = Literal["find", "plan", "write", "topics", "paint", "compare"]
+# 앞 버전의 앱도 아는 일. 나머지는 보관함이 다른 파일에 둔다 — 되돌려도 호가 열리게
+OLD_JOBS = ("find", "plan", "write", "topics", "paint", "compare")
+JobKind = Literal[
+    "find", "plan", "write", "topics", "paint", "compare", "studies", "study_text", "implied"
+]
 JobStatus = Literal["running", "stopping", "done", "failed", "stopped", "interrupted"]
 ACTIVE_JOB: tuple[JobStatus, ...] = ("running", "stopping")
 

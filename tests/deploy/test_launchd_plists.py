@@ -121,23 +121,23 @@ def test_opscheck_plist_runs_rra_ops_check_every_five_minutes_read_only():
 
 
 def test_periodical_plist_calls_run_due_at_the_configured_times():
-    """정기 보고서 예약(ADR 0147) — 설정의 요일·시각과 같고, 꺼져 있었으면 켜질 때 한 번.
-    실패해도 저절로 다시 띄우지 않는다."""
+    """정기 보고서 예약(ADR 0147) — 설정의 창이 열리는 시각에 날마다 부르고(미룬 차례를 다음 날
+    한다), 꺼져 있었으면 켜질 때 한 번. 실패해도 저절로 다시 띄우지 않는다."""
     data = load("com.rra.periodical")
     args = data["ProgramArguments"]
     assert args[0].endswith("/.venv/bin/rra") and args[1:] == ["periodicals", "run-due"]
     cfg = yaml.safe_load((ROOT / "config/periodicals.yaml").read_text(encoding="utf-8"))
-    days = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
-    wanted = []
-    for kind in ("weekly", "monthly"):
-        slot = cfg["schedule"][kind]
-        hour, minute = map(int, slot["at"].split(":"))
-        wanted.append({"Weekday": days.index(slot["weekday"]), "Hour": hour, "Minute": minute})
-    assert data["StartCalendarInterval"] == wanted
+    schedule = cfg["schedule"]
+    hour, minute = map(int, schedule["window"]["opens"].split(":"))
+    assert data["StartCalendarInterval"] == {"Hour": hour, "Minute": minute}
+    assert {schedule[k]["at"] for k in ("weekly", "monthly")} == {schedule["window"]["opens"]}
     assert data["RunAtLoad"] is True and "KeepAlive" not in data and "StartInterval" not in data
     env = data["EnvironmentVariables"]
     assert env["RRA_DATA_DIR"].endswith("/research-proposal-app/data")
     assert env["RRA_CONFIG_DIR"].endswith("/research-proposal-app/config")
+    api = load("com.rra.api")["EnvironmentVariables"]  # 앱과 같은 제안서와 인쇄기를 본다
+    for name in ("RRA_RUNS_DIR", "PLAYWRIGHT_BROWSERS_PATH"):
+        assert env[name] == api[name]
 
 
 def test_mlx_plist_restart_policy_after_2026_11_03_hang():

@@ -4,6 +4,7 @@
 import * as React from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isApiError, rawRequest, request } from "@/api/client";
+import { useSessionEpoch } from "@/features/notifications/sessionTag";
 import { filenameFromDisposition } from "@/api/endpoints-format";
 import type { components } from "./schema";
 
@@ -23,6 +24,7 @@ export type Diagram = Seen<"BeforeAfter"> | Seen<"Flow"> | Seen<"Principle"> | S
 export type Highlight = Seen<"Highlight">;
 export type NewsRow = Seen<"NewsRow">;
 export type FieldPage = Seen<"FieldPage">;
+export type StudyBox = Seen<"Research">;
 export type AiProposal = Seen<"AiProposal">;
 export type NoteBlock = Seen<"NoteBlock">;
 export type Item = Omit<Seen<"NewsItem">, "terms" | "facts"> & { date_label: string; source_line: string };
@@ -35,6 +37,45 @@ export type CoverImage = Seen<"CoverImage"> & { url: string };
 export type CoverWork = Omit<Seen<"Cover">, "images" | "strip"> & { images: CoverImage[]; strip: Strip | null };
 /** 자료와 뜻이 다르거나 견주지 못한 글 하나 */
 export type CompareRow = Pick<Seen<"Compared">, "key" | "confirmed" | "found"> & { slot: string; label: string; text: string; by: "ai" | "person"; /** unread: 본문을 다시 읽지 못해 요약과만 견주었다 */ state: "different" | "unknown" | "unread"; /** 견준 소식의 번호 */ sources: string[] };
+/** 연구 후보 하나 — 고를 수 있는지(`usable`)와 걸리는 점은 서버가 정한다 */
+export interface Candidate {
+  id: string;
+  side: "world" | "home";
+  title: string;
+  label: string;
+  line: string;
+  source_line: string;
+  url: string;
+  summary: string;
+  fit: Seen<"Fit"> | null;
+  usable: boolean;
+  notes: string[];
+  written: boolean;
+}
+/** 연구 칸을 둘 자리. 찾기 전에는 검색어와 건수가 없다 */
+export interface Seat {
+  slot: string;
+  label: string;
+  searched: boolean;
+  stale: boolean;
+  candidates: Candidate[];
+  picks: string[];
+  /** 담당자가 골랐다 — 빈 `picks` 는 칸을 두지 않는다는 뜻 */
+  chosen: boolean;
+  query?: { topic: string; ko: string[]; en: string[] };
+  found?: number;
+  left_out?: number;
+  failed?: { source: string; label: string; reason: LaneResult["failed"][number]["reason"] }[];
+}
+export interface ImpliedFound {
+  lead: string;
+  point: string;
+  rows: { id: string; title: string; reading: string; reason: string; facts: { label: string; text: string; sources: string[] }[]; usable: boolean; notes: string[]; picked: boolean }[];
+}
+export interface StudyWork {
+  seats: Seat[];
+  implied: ImpliedFound | null;
+}
 export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version" | "replace">;
 export type CoverChange = Omit<Schemas["PeriodicalCoverIn"], "base_version">;
 
@@ -117,8 +158,12 @@ export type MakeIssue = Head & {
   editable: boolean;
   version: number;
   scheduled: boolean;
-  /** 쪽의 모양 — 빈칸은 옛 모양, fields6 은 분야마다 한 쪽 */
-  layout: "" | "fields6";
+  /** 쪽의 모양 — 빈칸은 옛 모양, fields6 은 분야마다 한 쪽, research6 은 거기에 연구 칸과 시사점 */
+  layout: "" | "fields6" | "research6";
+  /** 연구 후보와 시사점 후보를 고를 수 있다 */
+  has_studies: boolean;
+  /** 연구 칸에 실은 연구 — 소식과 번호를 함께 센다 */
+  studies: Item[];
   /** 분야마다 한 쪽인 모양으로 바꿀 수 있는 초안이다 */
   can_convert: boolean;
   /** 이 호의 분야 — 쪽의 차례 */
@@ -138,7 +183,7 @@ export type MakeIssue = Head & {
   /** 제목이 AI 의 첫 후보 그대로다 — 담당자가 고르거나 고쳐 써야 확정된다 */
   cover_suggested: boolean;
   pictures_left: number;
-  cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
+  cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number; total_usd: number; notice: string };
   content: Content | null;
   slots: Record<string, string>;
   /** 이어 쓸 묶음 — 글이 없거나 심층 주제가 바뀐 것 */
@@ -179,10 +224,30 @@ export const issueKeys = {
   about: ["periodicals", "about"] as const,
   schedule: ["periodicals", "schedule"] as const,
   list: ["periodicals", "list"] as const,
+  /** 끝의 꼬리표는 로그인마다 달라진다 — 같은 탭의 다음 사람에게 보이지 않게 */
+  costs: (epoch: number) => ["periodicals", "costs", epoch] as const,
   periods: (kind: Kind) => ["periodicals", "periods", kind] as const,
   one: (id: string, edition: number | null) => ["periodicals", "one", id, edition ?? 0] as const,
+  studies: (id: string) => ["periodicals", "studies", id] as const,
   progress: (id: string) => ["periodicals", "progress", id] as const,
 };
+
+export interface Costs {
+  month: string;
+  month_usd: number;
+  month_unpriced: number;
+  before_usd: number;
+  before_note: string;
+  /** 읽지 못한 기록의 줄 수 */
+  unread: number;
+  cap_usd: number;
+  notice_usd: number;
+  issues: { issue: string; exists: boolean; kind_label: string; label: string; usd: number; before_usd: number; unpriced: number; high: boolean; by_kind: { label: string; usd: number }[] }[];
+}
+export function useCosts() {
+  const epoch = useSessionEpoch();
+  return useQuery({ queryKey: issueKeys.costs(epoch), queryFn: () => request<Costs>(`${V}/costs`), staleTime: 0, retry: false });
+}
 
 export const useAbout = () => useQuery({ queryKey: issueKeys.about, queryFn: () => request<About | ReadAbout>(`${V}/about`), staleTime: 60_000 });
 export const useIssues = () => useQuery({ queryKey: issueKeys.list, queryFn: () => request<{ issues: (Row | BrokenRow)[] }>(V), staleTime: 0, select: (d) => d.issues });
@@ -196,11 +261,13 @@ export const isActive = (job: Job | null | undefined): boolean => !!job && ACTIV
 interface Progress {
   version?: number;
   job: Job | null;
+  /** 든 비용이 많으면 서버가 주는 한 줄 */
+  cost_notice?: string;
 }
 export const POLL_MS = 2_000;
 
 /** 일이 도는 동안만 2초마다. 저장 번호가 오르거나 일이 끝나면 호를 새로 읽는다 */
-export function useProgress(issue: MakeIssue): Job | null {
+export function useProgress(issue: MakeIssue): { job: Job | null; costNotice: string } {
   const qc = useQueryClient();
   const { id, version } = issue;
   const q = useQuery({
@@ -216,8 +283,10 @@ export function useProgress(issue: MakeIssue): Job | null {
     const ended = was.current && !running;
     was.current = running;
     if (newest > version || ended) void qc.invalidateQueries({ queryKey: issueKeys.one(id, null) });
+    if (ended) void qc.invalidateQueries({ queryKey: issueKeys.studies(id) });
   }, [qc, id, newest, version, running]);
-  return q.data ? q.data.job : issue.job;
+  // 일이 도는 동안에는 이쪽이, 끝난 뒤에는 새로 읽은 호가 가장 새것이다
+  return { job: q.data ? q.data.job : issue.job, costNotice: (running && q.data?.cost_notice) || issue.cost.notice };
 }
 
 function refresh(qc: QueryClient, id: string) {
@@ -312,6 +381,18 @@ export const useLayout = (id: string) => useChange(id, (b: { base_version: numbe
 export const useItemField = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; field: string; tags: string[]; related: string[] }, signal) => put(id, `items/${encodeURIComponent(item)}/field`, body, signal));
 export const useAsOf = (id: string) => useChange(id, (b: { base_version: number; on: boolean }, signal) => put(id, "as-of", b, signal));
+/** 대표 소식이나 글이 바뀌면 걸리는 점도 달라진다 — 저장할 때마다 새로 읽는다 */
+export const useStudies = (issue: MakeIssue) =>
+  useQuery({ queryKey: [...issueKeys.studies(issue.id), issue.version], queryFn: () => request<StudyWork>(`${at(issue.id)}/studies`), staleTime: 0, placeholderData: (old) => old });
+export function usePickStudies(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { slot: string; picks: string[] }) => request<StudyWork>(`${at(id)}/studies`, { method: "PUT", body }),
+    onSuccess: (out) => qc.setQueriesData<StudyWork>({ queryKey: issueKeys.studies(id) }, out),
+    onError: () => void qc.invalidateQueries({ queryKey: issueKeys.studies(id) }),
+  });
+}
+export const usePickImplied = (id: string) => useChange(id, (b: { base_version: number; picks: string[] }, signal) => put(id, "implied", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });
 /** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */
@@ -323,7 +404,9 @@ export interface Scheduled {
   label: string;
   enabled: boolean;
   next_at: string | null;
-  last: { issue: string; label: string; at: string; result: string; result_label: string; cost_usd: number } | null;
+  last: { issue: string; label: string; at: string; result: string; result_label: string; /** 끝내지 못한 까닭 — 없으면 빈칸 */ why: string; cost_usd: number } | null;
+  /** 끝내 시작하지 못한 차례 */
+  missed: { label: string; text: string } | null;
 }
 export const useSchedule = () => useQuery({ queryKey: issueKeys.schedule, queryFn: () => request<{ kinds: Scheduled[] }>(`${V}/schedule`), staleTime: 0 });
 export function useNotify() {
@@ -369,7 +452,10 @@ export function useEnter(id: string) {
 }
 
 /** 뒤에서 도는 일 — 시작하면 바로 돌아오고 진행은 `useProgress` 가 읽는다 */
-export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean; fill?: boolean } | { do: "plan" | "topics" | "cover" | "compare" | "stop" };
+export type JobAction =
+  | { do: "studies"; slot?: string; topic?: string; ko?: string[]; en?: string[] }
+  | { do: "study-text"; slot?: string; replace?: boolean }
+  | { do: "find"; more?: boolean } | { do: "write"; replace?: boolean; fill?: boolean } | { do: "plan" | "topics" | "cover" | "compare" | "implied" | "stop" };
 export function useJobAction(id: string) {
   const qc = useQueryClient();
   return useMutation({

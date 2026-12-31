@@ -39,8 +39,9 @@ from rra.domain.models.periodical_content import Sentence
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.periodical_text import TextRejected
-from tests.periodicals import JPEG, OWNER, desk, ready, settings
+from tests.periodicals import JPEG, OWNER, desk, ready, settings, shape  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("shape")
 DAY = date(2027, 1, 5)
 ENTRY = Entry(
     url="https://example.org/a",
@@ -332,7 +333,7 @@ class Slow(FakePeriodicalWriter):
         super().__init__()
         self.asked = asyncio.Event()
 
-    async def summarize(self, items, *, spending):
+    async def summarize(self, items, *, spending, fields=()):
         self.asked.set()
         await asyncio.Event().wait()
 
@@ -347,7 +348,7 @@ async def test_while_a_job_runs_nobody_else_writes_and_stop_works():
     d = desk(writer=writer)
     i, _ = d.open(OWNER, "weekly", DAY)
     d.start(OWNER, i.id, Step("find"))
-    await writer.asked.wait()
+    await asyncio.wait_for(writer.asked.wait(), 10)
     with pytest.raises(PeriodicalBusy):
         d.start(OWNER, i.id, Step("find"))
     with pytest.raises(PeriodicalBusy):
@@ -440,8 +441,8 @@ async def test_closing_goes_on_when_one_source_fails():
 
 async def test_only_the_too_long_summary_is_blanked():
     class Long(FakePeriodicalWriter):
-        async def summarize(self, items, *, spending):
-            got = await super().summarize(items, spending=spending)
+        async def summarize(self, items, *, spending, fields=()):
+            got = await super().summarize(items, spending=spending, fields=fields)
             return [replace(got[0], summary="짧은 문장이다. " * 200), *got[1:]]
 
     i = await found(desk(writer=Long()))
@@ -495,11 +496,11 @@ async def test_an_entered_article_is_summarized_but_not_kept():
 
 async def test_nobody_else_saves_while_an_entry_is_read():
     class Meanwhile(FakePeriodicalWriter):
-        async def summarize(self, items, *, spending):
+        async def summarize(self, items, *, spending, fields=()):
             now = d.get(i.id)
             with pytest.raises(PeriodicalBusy):
                 d.pick(OWNER, i.id, base_version=now.version, picks=[], lead="")
-            return await super().summarize(items, spending=spending)
+            return await super().summarize(items, spending=spending, fields=fields)
 
     d = desk()
     i = await found(d)
@@ -597,7 +598,8 @@ async def test_a_nearly_empty_page_does_not_replace_the_old_one(gone):
     before = d.get(i.id).content
     Thin.thin = True
     job = await d.do(OWNER, i.id, Step("write", replace=True))
-    assert job.status == "failed" and "저장된 글은 그대로" in job.message
+    assert job.status == "failed" and "글을 받지 못했습니다" in job.message
+    assert "저장된 글은 그대로" in job.message
     assert d.get(i.id).content == before
 
 

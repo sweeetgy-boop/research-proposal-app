@@ -3,8 +3,12 @@
 `rra periodicals put <파일> --base <버전> [--dry-run]` (ADR 0151) — 준비한 호를 새 버전의 초안으로
 저장한다. 확정하지 않는다. 출력은 건수와 칸의 이름뿐이다 — 보고서의 글은 적지 않는다.
 
-`rra periodicals run-due` (ADR 0147) — 예약된 정기 보고서 초안. launchd 가 월·수 05:30 과
-컴퓨터가 켜질 때 부른다. 지금 할 차례가 있는지는 규칙이 정하므로 아무 때나 불러도 된다.
+`rra periodicals run-due` (ADR 0147) — 예약된 정기 보고서 초안. launchd 가 매일 01:00 과
+컴퓨터가 켜질 때 부른다. 지금 할 차례가 있는지, 시작해도 되는 시간인지는 규칙이 정하므로 아무
+때나 불러도 된다.
+
+`rra periodicals review <호> [--against <견줄 호>] --out <폴더>` (ADR 0153) — 다 만든 호를 표로
+살핀다. 저장된 것은 읽기만 하고 AI 를 부르지 않는다. 화면에는 건수만, 글이 든 표와 PDF 는 그 폴더에.
 
 출력은 호 번호와 결과뿐이다 — 소식·글·받는 사람은 적지 않는다.
 """
@@ -21,6 +25,7 @@ from rra.domain.models.periodical import Issue
 
 MAX_FILE = 20 * 1024 * 1024
 PUT = "[periodicals put]"
+REVIEW = "[periodicals review]"
 EXIT_OK = 0
 EXIT_FAILED = 1
 NAME = "[periodicals run-due]"
@@ -41,13 +46,16 @@ def cmd_run_due(args: argparse.Namespace) -> int:  # noqa: ARG001
         restart()
     try:
         done = asyncio.run(drafts.run())
+        put_off = drafts.put_off()
     except ScheduleBusy:
         print(f"{NAME} 예약 실행이 이미 도는 중입니다. 새로 시작하지 않았습니다.")
         return EXIT_OK
     except PeriodicalUnreadable:
         print(f"{NAME} 예약 기록을 읽거나 쓰지 못해 만들지 않았습니다.")
         return EXIT_FAILED
-    if not done:
+    if put_off:
+        print(f"{NAME} 할 차례가 남았습니다. 시작할 시간이 아니거나 다른 작업이 있어 미뤘습니다.")
+    elif not done:
         print(f"{NAME} 지금 할 차례가 없습니다.")
     for found in done:
         print(f"{NAME} {found.issue}: {RESULT_LABELS[found.result]}")
@@ -109,6 +117,34 @@ def cmd_put(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_review(args: argparse.Namespace) -> int:
+    from rra.application.ports.periodical_print import PrintFailed
+    from rra.application.ports.periodical_store import PeriodicalNotFound, PeriodicalUnreadable
+    from rra.composition import build_periodical_review, load_settings
+
+    review, folder = build_periodical_review(load_settings(), args.out)
+    if folder.refused:
+        print(f"{REVIEW} {folder.refused}")
+        return EXIT_FAILED
+    if review is None:
+        print(f"{REVIEW} 정기 보고서가 꺼져 있거나 준비되지 않았습니다.")
+        return EXIT_FAILED
+    try:
+        found = asyncio.run(review.run(args.issue, args.against))
+        folder.write(found.files)
+    except (PeriodicalNotFound, PeriodicalUnreadable, PrintFailed) as e:
+        print(f"{REVIEW} {e or '없는 호입니다.'}")
+        return EXIT_FAILED
+    except OSError as e:
+        print(f"{REVIEW} 결과를 쓰지 못했습니다({type(e).__name__}).")
+        return EXIT_FAILED
+    print(f"{REVIEW} {' / '.join(x for x in (args.issue, args.against) if x)}")
+    for name, values in found.review.counts.items():
+        print(f"  {name}: {' / '.join(values)}")
+    print(f"{REVIEW} 표와 PDF {len(found.files)}개를 폴더에 두었습니다: {folder.path}")
+    return EXIT_OK
+
+
 def _refused(why: str) -> int:
     print(f"{PUT} {why} 저장하지 않았습니다.")
     return EXIT_FAILED
@@ -143,3 +179,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     put.add_argument("--base", type=int, required=True, help="지금 저장된 버전. 다르면 거절한다")
     put.add_argument("--dry-run", action="store_true", help="검사만 하고 아무것도 쓰지 않는다")
     put.set_defaults(handler=cmd_put)
+    review = periodicals_sub.add_parser(
+        "review", help="다 만든 호를 표로 살핀다. 저장된 것은 읽기만 한다"
+    )
+    review.add_argument("issue", help="weekly-20261228 처럼 적는다")
+    review.add_argument("--against", default="", help="나란히 볼 호")
+    review.add_argument("--out", type=Path, required=True, help="표와 PDF 를 둘 새 폴더")
+    review.set_defaults(handler=cmd_review)

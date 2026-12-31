@@ -12,6 +12,51 @@ from __future__ import annotations
 from rra.domain.models.periodical_settings import PeriodicalSettings
 
 
+def study_sources(settings, cfg: PeriodicalSettings, sources, *, transport=None) -> list:
+    """연구 칸의 자료원(`studies.sources` 의 차례). OpenAlex·KIPRIS 는 소식을 찾는 자료원의 것을
+    써서 호출 간격과 하루 호출 수를 함께 센다. 키가 없으면 "키 없음" 으로 알린다."""
+    from rra.adapters.sources.periodical import studies as s
+    from rra.adapters.sources.periodical.kipris import KiprisPeriodSource
+    from rra.adapters.sources.periodical.openalex import OpenAlexPeriodSource
+    from rra.composition import MissingCredential, build_ntis_source, build_scienceon_source
+
+    most = cfg.studies.per_source
+
+    def own(kind):
+        return next((x for x in sources.values() if isinstance(x, kind)), None)
+
+    def openalex():
+        api = own(OpenAlexPeriodSource)
+        return api and s.OpenAlexStudies(api, most=most)
+
+    def kipris():
+        api = own(KiprisPeriodSource)
+        return api and s.KiprisStudies(api, most=most)
+
+    def scienceon():
+        inner = build_scienceon_source(settings, transport=transport)
+        inner.targets, inner.row_count = ["ARTI"], most  # 국내 논문만
+        inner.per_query_limit = most
+        return s.ScienceOnStudies(inner, most=most)
+
+    def ntis():
+        inner = build_ntis_source(settings, transport=transport)
+        inner.display_count = inner.per_query_limit = most
+        return s.NtisStudies(inner, most=most)
+
+    made = {"openalex": openalex, "scienceon": scienceon, "ntis": ntis, "kipris": kipris}
+    names = {"openalex": "OpenAlex", "scienceon": "ScienceON", "ntis": "NTIS", "kipris": "KIPRIS"}
+    out = []
+    for name in cfg.studies.sources:
+        try:
+            source = made[name]()
+        except MissingCredential:
+            source = s.NoKeyStudies(name, names[name])
+        if source:
+            out.append(source)
+    return out
+
+
 def periodical_sources(settings, cfg: PeriodicalSettings, *, transport=None, resolver=None) -> list:
     from rra.adapters.sources import periodical as p
     from rra.adapters.sources._sandbox import SandboxLimits

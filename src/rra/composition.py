@@ -2445,6 +2445,17 @@ def build_periodical_desk(settings: Settings):
     return build_desk(settings)
 
 
+def build_periodical_review(settings: Settings, out: Path):
+    """(다 만든 호를 살피는 PeriodicalReview 또는 None, 결과를 둘 폴더) — 읽기만 한다 (ADR 0153)."""
+    from rra.adapters.periodicals.out_folder import OutFolder
+    from rra.adapters.rendering.pdf_text import pages_of
+    from rra.application.services.periodical_review import PeriodicalReview
+
+    folder = OutFolder(out, {resolve_data_dir(settings), resolve_data_dir(None)})
+    desk = None if folder.refused else build_periodical_desk(settings)
+    return desk and PeriodicalReview(desk, pages_of), folder
+
+
 def build_scheduled_drafts(settings: Settings):
     """정기 보고서의 예약 실행(ScheduledDrafts, ADR 0147). 예약이 모두 꺼져 있으면 None."""
     from rra.compose_ext._periodical_schedule import build_scheduled_drafts as build

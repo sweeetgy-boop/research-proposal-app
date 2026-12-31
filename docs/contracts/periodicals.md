@@ -60,7 +60,7 @@
 - 분야와 차례는 설정 `fields` — 정책·차량·궤도·토목·전기·신호·안전·운영. AI·데이터는 꼬리표(`tags`)다.
 - 한 쪽의 칸(`content.field_pages[]`): `summary`·`figure`·`figure_note`·`title`·`body`·`diagram`·`others`(4건까지)·`elsewhere`·`meaning`. 빈 칸은 찍지 않고, 소식이 없으면 "확인된 자료 없음"과 찾아본 자료원을 찍는다. `past`·`ahead` 는 자리만 있고 보내면 거절한다.
 - 자리 이름은 `fields.<분야>.<칸>`(`others` 는 `.<번호>` 까지). 모든 칸이 다른 글과 같은 길로 출처·수·조건을 대조받고, 분야마다의 `meaning` 은 담당자가 확인해야 확정된다. "n쪽에서 다뤘다"의 쪽 번호도 견준다.
-- `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). 분야 쪽인 호에서 `POST /{id}/ai/write` 는 422 다.
+- `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). `fields6` 인 호에서 `POST /{id}/ai/write` 는 422 다. `research6` 인 호는 AI 가 분야마다 한 쪽씩 쓴다(ADR 0152): 월간의 묶음 이름은 "<분야> 분야" 이고, 호 하나의 글쓰기 비용과 한 일의 시간이 `schedule.max_cost_usd`·`limit_minutes` 를 넘으면 멈춘다(422 `cost_cap`).
 - 저장 판 번호는 4. 앞 버전의 앱은 새로 저장한 호를 읽기만 하고, `research6` 인 호는 열지 못한다.
 
 ### 연구 칸과 쪽 아래 출처 (`research6`, `field_pages.research`, ADR 0150)
@@ -68,9 +68,23 @@
 - `item` 은 `issue.studies` 의 자료다. 그 칸의 문장은 모두 `item` 을 출처로 달고, 함께 다는 것도 `studies` 의 자료여야 한다.
 - 월간 `implications` = `{lead, point, rows [{id, title, facts, reading, checked}]}`. 해석의 수는 위의 사실에 있는 것만. 담당자가 확인해야 확정된다.
 - 쪽 아래 출처는 그 쪽의 문장에서 센다 — 보내는 칸이 없다.
+- 고치는 모양의 응답에는 실은 연구의 목록 `studies`(번호·제목·기관·링크·출처 줄)가 있다. 고를 때의 기록은 `GET /{id}/studies` 에만 있다.
 - `problems` 의 코드 `ahead`: 자료는 예정인데 끝난 일로 쓴 글. 확정을 막는다. 소식의 `ahead`·`done` 은 자료를 읽을 때 서버가 적는다.
 - `studies[].study.fit`(같은 기술·까닭·핵심 장치와 근거·장단점)과 `results`(요약에 결과가 있는가)는 고를 때 쓰는 기록이고 인쇄하지 않는다.
 - `field_pages[].infographic` = `{title, subtitle, cards [{id, tag, title, steps, figures, bars, body}], sides [{id, better, title, body}], caution}`. `research` 와 함께 둘 수 없다. 출처는 `studies` 의 자료만. `bars[].against` 는 `""`(값) 또는 `base`(값 없음)·`more`·`less`(기준보다 몇 %). `caution` 이 비면 확정하지 못한다.
+
+### 연구 칸의 후보 (ADR 0152, `research6` 인 호만)
+
+모두 관리자만이다. 다른 모양의 호에서는 422 `layout`. 호를 바꾸지 않으므로 `base_version` 을 받지 않는다.
+
+| 경로 | 하는 일 |
+|---|---|
+| `GET /{id}/studies` | `{seats: [...]}` — 자리마다 검색어(`query {topic, ko, en}`)·후보(`candidates`: 제목·기관과 날짜·링크·초록·`fit`(까닭·근거·장단점)·`usable`·`notes`)·연결하지 못한 자료원(`failed`)·`picks`·`chosen`. `stale` = 찾은 뒤 대표 소식이 바뀌었다 |
+| `POST /{id}/ai/studies` | `{slot?, topic?, ko?, en?, replace?}` 202. 비면 아직 찾지 않은 자리 모두. 검색어를 주려면 `slot` 도 준다(422 `no_slot`). 이미 고른 것은 남는다 |
+| `PUT /{id}/studies` | `{slot, picks}` — 월간은 해외·국내 2건씩, 주간은 3건까지. 한 건만은 422 `picks`. 빈 목록은 그 칸을 뺀다는 뜻 |
+| `POST /{id}/ai/study-text` | `{slot?, replace?}` 202. 고른 것의 글을 호에 넣는다. 고른 것이 없으면 422 `no_picks` |
+| `POST /{id}/ai/implied` | 월간만(주간 422 `kind`). 202. 이 호의 문장을 둘씩 묶은 시사점 후보. `GET /{id}/studies` 의 `implied {lead, point, rows}` 로 나온다(찾기 전에는 null) |
+| `PUT /{id}/implied` | `{base_version, picks}` — 두세 개. 호의 `content.implications` 에 확인 전으로 들어간다. 확인은 `PUT /{id}/proposals` |
 
 ## 월간의 흐름
 1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.
@@ -92,7 +106,7 @@
 ## 예약 (`compose_ext/periodical_schedule`)
 | 주소 | 누가 | 무엇 |
 |---|---|---|
-| `GET /v1/periodicals/schedule` | 관리자 | `{kinds: [{kind, label, enabled, next_at, last}]}`. `last` 는 `{issue, label, at, result, result_label, cost_usd}` 또는 null, `next_at` 은 한국 시간 ISO(꺼져 있으면 null) |
+| `GET /v1/periodicals/schedule` | 관리자 | `{kinds: [{kind, label, enabled, next_at, last, missed}]}`. `last` 는 `{issue, label, at, result, result_label, why, cost_usd}` 또는 null. `why` 는 끝내지 못한 까닭의 우리말(없으면 빈칸). `missed` 는 끝내 시작하지 못한 차례 `{label, text}` 또는 null. `next_at` 은 한국 시간 ISO(꺼져 있으면 null) — 미룬 차례가 있으면 다음에 시작할 수 있는 때 |
 | `PUT /v1/periodicals/notify` `{on}` | `schedule.staff_notices` 가 켜졌을 때의 사번 계정 | 초안 알림 받기 — 자기 것만. 응답 `{on}`. 꺼져 있으면(기본) 모두 403 |
 
 - 초안 알림은 관리자에게만 간다. 전에 받기로 한 직원의 기록은 지우지 않고 보내지만 않는다. `schedule.staff_notices: true` 면 그 직원들에게 가고, `/about` 의 `notify` 가 사번 계정에 생겨 화면이 칸을 보인다.
@@ -100,7 +114,19 @@
 - 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 관리자에게만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정된 주간호만 쓰고 자료원에 묻지 않는다. 확정되지 않은 주의 `choice` 는 빈칸으로 남는다. 담당자가 `PUT /{id}/weeks` 로 고른 뒤 `ai/find` → `ai/write` 로 잇는다. 고친 글이 있으면 `ai/write` 가 422 `hand_written` 이고 `replace: true` 일 때만 새로 쓴다. 담당자가 새로 찾은 주는 `advice` 에 있다.
 - 비용 상한에 닿은 월간은 이미 쓴 묶음을 저장한다. 비어 있는 묶음은 `advice` 와 알림함의 글에 "글이 없는 묶음: …" 으로 있다.
-- 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+- 시작은 `schedule.window`(01:00~03:30) 안에서, 백업·배포·제안서·연구보고서·사람이 만드는 정기 보고서가 돌지 않을 때만 한다. 밖에서 불렸거나 기다리다 시간이 지나면 차례를 적지 않는다 — 다음 날 01:00 에 한다. `catch_up_days` 를 넘기면 `missed` 다. 화면의 단추는 시각과 관계없다.
+- 끝내지 못한 까닭의 갈래(`time`·`sources`·`ai`·`ai_limit`·`cut_off`·`not_saved`·`other`)는 `schedule_whys.json` 에 따로 적는다. `schedule.json` 의 꼴은 그대로다. 비용 상한은 `result: cost_cap` 이다.
+- 연결하지 못한 자료원에 다시 물을 때, 앞에서 본 소식은 AI 에 다시 보내지 않는다.
+- 명령은 `rra periodicals run-due`. 미뤘으면 그렇게 적고 0이다. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+
+## 비용 (ADR 0153)
+- 호의 응답(관리자): `cost.total_usd`(이 호에 든 모두 — 멈추거나 버려진 일도)와 `cost.notice`(`schedule.notice_cost_usd` 를 넘었을 때의 한 줄, 아니면 빈칸). 도는 일의 응답에는 `cost_notice`.
+- 상한 `schedule.max_cost_usd` 는 모든 모양의 모든 단계(그림·직접 넣기·예약 포함)에 건다. 닿았으면 새 일이 422 `cost_cap`.
+- `GET /v1/periodicals/costs`(관리자만, 직원 403): 호마다 든 비용과 이번 달(한국 시간) 합계. 기록을 시작하기 전에 쓴 돈은 따로 있고 이번 달 합계에 넣지 않는다.
+- 기록은 `payments.jsonl` 에 돈을 낼 때마다 한 줄 — 날짜·호·종류·금액만. 값을 모르는 호출은 건수로 보인다.
+
+## 다 만든 호의 점검 (`rra periodicals review`, ADR 0153)
+`rra periodicals review <호> [--against <견줄 호>] --out <폴더>` — 서버 컴퓨터에서만. 저장된 호를 읽기만 하고 AI 를 부르지 않는다. 화면에는 건수만, 글이 든 표와 PDF 는 `--out` 폴더에만 쓴다(앱의 자료 폴더 안은 거절). 사람이 고친 칸은 `<호>/trail.json` 과 견준다 — 그 기록 앞에 만든 호는 "기록 없음"이다.
 
 ## 준비한 호 넣기 (`rra periodicals put`, ADR 0151)
 `rra periodicals put <파일> --base <버전> [--dry-run]` — 서버 컴퓨터의 터미널에서만. REST 에는 없다.

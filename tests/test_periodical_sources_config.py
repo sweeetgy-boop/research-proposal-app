@@ -43,6 +43,8 @@ def test_every_source_that_is_on(cfg, settings):
 def test_the_desk_gets_the_real_sources(cfg, settings, tmp_path, monkeypatch):
     """가짜 모드가 아니면 설정에서 켠 자료원이 그대로 이어진다."""
     monkeypatch.setattr(_periodical_parts, "writer", lambda parts, cfg: object())
+    for name in ("studies", "implied"):
+        monkeypatch.setattr(_periodical_parts, name, lambda *a, **k: None)
     monkeypatch.setattr(_periodical_parts, "printing", lambda parts, cfg: (None, None, None))
     parts = SimpleNamespace(
         fake=False,

@@ -104,7 +104,7 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
             body = body.partition("\n")[2]
         return self.about_rail(item.title, body)
 
-    async def _ask(self, params: dict[str, Any]) -> tuple[list[dict[str, str]], int]:
+    async def ask(self, params: dict[str, Any]) -> tuple[list[dict[str, str]], int]:
         if self._key is None:
             raise Trouble("no_key")
         if self._counter is not None and not self._counter.try_spend(1):
@@ -121,7 +121,7 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
         for ask_cell, answer_cell, outlet in KINDS:
             for topic in topics:
                 for page in range(1, self.options.max_pages + 1):
-                    rows, total = await self._ask(
+                    rows, total = await self.ask(
                         {
                             **topic,
                             ask_cell: span,
@@ -147,7 +147,7 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
         m = _LINK.fullmatch(url)
         if m is None:
             return ""
-        rows, _total = await self._ask({"applicationNumber": m[1], "numOfRows": 1, "pageNo": 1})
+        rows, _total = await self.ask({"applicationNumber": m[1], "numOfRows": 1, "pageNo": 1})
         rec = next((r for r in rows if r.get("applicationNumber") == m[1]), None)
         item = self.normalize(self.lanes[0], rec, "openDate", "") if rec else None
         return item.text if item else ""

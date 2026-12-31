@@ -17,6 +17,7 @@ from rra.domain.models.periodical import (
     PeriodicalJob,
     ScheduledTry,
 )
+from rra.domain.models.periodical_studies import StudyWork
 from rra.domain.rules.periodical_flow import next_number
 from rra.domain.rules.periodical_period import newest_first
 
@@ -39,6 +40,7 @@ class MemoryPeriodicalStore:
         self._drafts: dict[tuple[str, int], Issue] = {}
         self._images: dict[tuple[str, str], bytes] = {}
         self._jobs: dict[str, PeriodicalJob] = {}
+        self._works: dict[str, StudyWork] = {}
         self._numbers: dict[str, dict[int, str]] = {}
         self._held: set[str] = set()
         self._lock = threading.RLock()
@@ -87,6 +89,7 @@ class MemoryPeriodicalStore:
                 raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
             del self._issues[issue_id]
             self._jobs.pop(issue_id, None)
+            self._works.pop(issue_id, None)
 
     def keep_draft(self, issue_id: str, *, base_version: int) -> None:
         with self._lock:
@@ -154,6 +157,14 @@ class MemoryPeriodicalStore:
     def save_job(self, issue_id: str, job: PeriodicalJob) -> None:
         self._jobs[issue_id] = job.model_copy(deep=True)
 
+    def work(self, issue_id: str) -> StudyWork:
+        self.get(issue_id)
+        return self._works.get(issue_id, StudyWork()).model_copy(deep=True)
+
+    def save_work(self, issue_id: str, work: StudyWork) -> None:
+        self._writable(issue_id)
+        self._works[issue_id] = work.model_copy(deep=True)
+
     def claim(self, issue_id: str) -> _Claim | None:
         with self._lock:
             if issue_id in self._held:
@@ -168,6 +179,7 @@ class MemoryPeriodicalStore:
 class MemoryPeriodicalSchedule:
     def __init__(self) -> None:
         self._tries: dict[str, ScheduledTry] = {}
+        self._whys: dict[str, str] = {}
         self._watchers: set[str] = set()
         self._warned = ""
         self._held: set[str] = set()
@@ -189,6 +201,12 @@ class MemoryPeriodicalSchedule:
 
     def finish(self, found: ScheduledTry) -> None:
         self._tries[found.issue] = found
+
+    def explain(self, issue: str, why: str) -> None:
+        self._whys[issue] = why
+
+    def whys(self) -> dict[str, str]:
+        return dict(self._whys)
 
     def warned_on(self) -> str:
         return self._warned

@@ -2813,6 +2813,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/periodicals/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Costs */
+        get: operations["periodical_costs_v1_periodicals_costs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/periodicals": {
         parameters: {
             query?: never;
@@ -3012,6 +3029,92 @@ export interface paths {
         put?: never;
         /** Periodical Compare */
         post: operations["periodical_compare_v1_periodicals__issue_id__ai_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/studies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Periodical Studies */
+        get: operations["periodical_studies_v1_periodicals__issue_id__studies_get"];
+        /** Periodical Pick Studies */
+        put: operations["periodical_pick_studies_v1_periodicals__issue_id__studies_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/implied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Find Implied */
+        post: operations["periodical_find_implied_v1_periodicals__issue_id__ai_implied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/implied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Pick Implied */
+        put: operations["periodical_pick_implied_v1_periodicals__issue_id__implied_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/studies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Find Studies */
+        post: operations["periodical_find_studies_v1_periodicals__issue_id__ai_studies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/ai/study-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Tell Studies */
+        post: operations["periodical_tell_studies_v1_periodicals__issue_id__ai_study_text_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5868,6 +5971,13 @@ export interface components {
              */
             more?: boolean;
         };
+        /** PeriodicalImpliedIn */
+        PeriodicalImpliedIn: {
+            /** Base Version */
+            base_version: number;
+            /** Picks */
+            picks: string[];
+        };
         /** PeriodicalKeepIn */
         PeriodicalKeepIn: {
             /** Base Version */
@@ -5951,6 +6061,48 @@ export interface components {
             base_version: number;
             /** Piece */
             piece: string;
+        };
+        /** PeriodicalStudiesIn */
+        PeriodicalStudiesIn: {
+            /**
+             * Slot
+             * @default
+             */
+            slot?: string;
+            /**
+             * Topic
+             * @default
+             */
+            topic?: string;
+            /** Ko */
+            ko?: string[];
+            /** En */
+            en?: string[];
+            /**
+             * Replace
+             * @default false
+             */
+            replace?: boolean;
+        };
+        /** PeriodicalStudyPicksIn */
+        PeriodicalStudyPicksIn: {
+            /** Slot */
+            slot: string;
+            /** Picks */
+            picks: string[];
+        };
+        /** PeriodicalStudyTextIn */
+        PeriodicalStudyTextIn: {
+            /**
+             * Slot
+             * @default
+             */
+            slot?: string;
+            /**
+             * Replace
+             * @default false
+             */
+            replace?: boolean;
         };
         /** PeriodicalTitleIn */
         PeriodicalTitleIn: {
@@ -13552,6 +13704,28 @@ export interface operations {
             };
         };
     };
+    periodical_costs_v1_periodicals_costs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     periodical_list_v1_periodicals_get: {
         parameters: {
             query?: never;
@@ -13958,6 +14132,220 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_studies_v1_periodicals__issue_id__studies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_pick_studies_v1_periodicals__issue_id__studies_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalStudyPicksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_find_implied_v1_periodicals__issue_id__ai_implied_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_pick_implied_v1_periodicals__issue_id__implied_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalImpliedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_find_studies_v1_periodicals__issue_id__ai_studies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalStudiesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_tell_studies_v1_periodicals__issue_id__ai_study_text_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalStudyTextIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

@@ -32,15 +32,20 @@ class PeriodicalNotifyIn(BaseModel):
     on: bool
 
 
-def _last(found) -> dict[str, Any] | None:
+def _label(issue: str) -> str:
+    return periods.label(periods.period_of_id(issue))
+
+
+def _last(found, why: str) -> dict[str, Any] | None:
     if found is None:
         return None
     return {
         "issue": found.issue,
-        "label": periods.label(periods.period_of_id(found.issue)),
+        "label": _label(found.issue),
         "at": found.at,
         "result": found.result,
         "result_label": rules.RESULT_LABELS[found.result],
+        "why": why,
         "cost_usd": found.cost_usd,
     }
 
@@ -70,7 +75,10 @@ def register(app, ctx) -> None:
                     "label": periods.KIND_LABELS[row.kind],
                     "enabled": row.enabled,
                     "next_at": row.next_at.isoformat() if row.next_at else None,
-                    "last": _last(row.last),
+                    "last": _last(row.last, row.why),
+                    "missed": {"label": _label(row.missed), "text": rules.MISSED}
+                    if row.missed
+                    else None,
                 }
                 for row in rows
             ]

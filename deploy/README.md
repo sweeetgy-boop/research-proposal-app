@@ -193,27 +193,35 @@ launchctl unload -w ~/Library/LaunchAgents/com.rra.awake.plist   # 끄기 (다�
 ```
 Streamlit 화면(`rra ui`, 127.0.0.1:8501)은 시연 때만 손으로 띄운다.
 
-**정기 보고서 예약 (`com.rra.periodical.plist`, ADR 0147) — 소유자가 승인한 뒤에만 등록한다** — `rra periodicals run-due` 를
-월·수 05:30 과 로그인할 때 부른다. 할 차례가 없거나 스위치가 꺼져 있으면 바로 끝난다. 순서:
+**정기 보고서 예약 (`com.rra.periodical.plist`, ADR 0147·0153)** — `rra periodicals run-due` 를 매일 01:00 과 로그인할 때
+부른다. 주간은 월요일, 월간은 달이 끝난 뒤 첫 수요일이 차례다. 할 차례가 없거나 스위치가 꺼져 있으면 바로 끝난다.
+초안까지만 만든다 — 고르기·확인·확정은 사람이 한다. 순서:
 
-1. 스위치를 끈 채 배포하고, 화면의 단추로 한 호를 만들어 확인한다(크로미움·글꼴·AI 키가 여기서 드러난다).
+1. 설정의 스위치(`config/periodicals.yaml` 의 `schedule.weekly.enabled`·`schedule.monthly.enabled`)가 든 판을 먼저 배포한다.
 2. 이 맥의 시간대가 한국인지 본다: `date +%Z` 가 `KST`. launchd 는 이 맥의 시간대로 부른다.
 3. 메일: `.venv/bin/rra notify status` 로 빠진 항목의 이름을 본다(위 "알림 메일"). 없어도 앱 안 알림은 간다.
-   받을 직원은 화면에서 [초안 알림 받기]를 켜고, 알림 설정에 사내 메일 주소를 넣는다. 아무도 켜지 않으면 관리자에게 간다.
-4. plist 를 등록한다. 스위치가 꺼져 있으므로 로그에 "예약이 꺼져 있습니다" 한 줄만 남아야 한다.
+4. 전에 등록한 것이 있으면 먼저 내리고(없으면 오류가 나도 된다) 새로 등록한다. `starts_on` 앞이면 로그에 "할 차례가 없습니다"
+   한 줄만 남는다.
    ```bash
    cp deploy/launchd/com.rra.periodical.plist ~/Library/LaunchAgents/   # 경로의 계정을 다른 plist 처럼 맞춘다
+   launchctl bootout gui/$(id -u)/com.rra.periodical
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.rra.periodical.plist
+   launchctl print gui/$(id -u)/com.rra.periodical | grep -A6 -i calendar     # Hour 1, Minute 0
    tail -1 ~/Library/Logs/rra-periodical.log
    ```
-5. `config/periodicals.yaml` 의 `schedule.weekly.enabled`·`schedule.monthly.enabled` 를 PR 로 켜고 배포한다.
-   `starts_on` 앞의 차례는 하지 않는다. 다음 시각은 화면(`GET /v1/periodicals/schedule`)에 보인다.
+5. 다음 시각은 화면(관리자, `GET /v1/periodicals/schedule`)에 보인다.
 
-- 손으로 부르기: `.venv/bin/rra periodicals run-due`. 해 본 차례는 다시 하지 않는다 — 다시 만들려면 화면의 단추를 쓴다.
+- 01:00~03:30 에만 시작한다(`schedule.window`). 01:00 에 자고 있었으면 깨어날 때, 꺼져 있었으면 로그인할 때 불리지만 그
+  시간이 아니면 시작하지 않고 차례도 쓰지 않는다 — 다음 날 01:00 에 한 번 한다. 백업·배포·제안서나 보고서 만들기가 돌면
+  끝나기를 기다리다가, 03:30 이 지나면 역시 다음 날로 미룬다. `catch_up_days`(6일)를 넘기면 만들지 않고 화면에 보인다.
+- 손으로 부르기: `.venv/bin/rra periodicals run-due` — 같은 시간 규칙을 따른다. 아무 때나 만들려면 화면의 단추를 쓴다. 실패했어도
+  해 본 차례는 다시 하지 않는다. 까닭과 든 비용은 화면에 보인다.
 - 멈추기: 설정의 스위치를 끈다. 등록까지 지우려면 `launchctl bootout gui/$(id -u)/com.rra.periodical` 뒤 그 파일을 지운다.
-- 요일이나 시각을 바꾸면 plist 와 설정을 함께 고친다(시험이 어긋남을 막는다).
+- 시각을 바꾸면 plist 와 설정(`at`·`window`)을 함께 고친다(시험이 어긋남을 막는다).
 - 도는 동안 `rra runs active` 가 1건으로 세므로 `tools/deploy.sh --wait` 가 기다린다. 다만 그 앞의 `git pull` 은 기다리지
-  않으니 월·수 05:30~06:30 에는 배포하지 않는 편이 낫다.
+  않으니 01:00~04:30 에는 배포하지 않는 편이 낫다.
+- `PLAYWRIGHT_BROWSERS_PATH` 는 쪽 넘침을 재는 크로미움의 폴더다. 없거나 비어 있으면 초안은 만들어지지만 넘침을 재지 못했다는
+  안내가 남는다.
 
 **야간 평가 L1 (`com.rra.eval.plist`, ADR 0058, 2026-11-09) — 보류(설치하지 않는다, 2026-11-09 밤 방침: 평가는 하지 않고 문제가 생기면 그때 고친다. 필요 시 아래 절차로 재개)** — 매일 04:30(정기 백업 시각 03:30 뒤) 자동 생성 문제를 돌려
 `eval/results/<날짜>-l1-nightly.json`(수치만)을 남긴다. `tools/with_heavy_lock.py` 를 거치므로 적재·재색인과 겹치지 않고,

@@ -35,7 +35,7 @@ async def fitted(
     long = 0
     at_first: set[str] = set()
     try:
-        for _ in range(MAX_ROUNDS):
+        for _ in range(MONTH_ROUNDS if before.field_pages else MAX_ROUNDS):
             printed = await measure(issue)
             over = printed.overflows
             at_first = at_first or {o.slot for o in over}
@@ -53,7 +53,7 @@ async def fitted(
         # 문장을 덜어도 그대로 넘친 칸은 글이 길어서가 아니다 — 덜어 낸 문장을 돌려놓는다
         now = now.model_copy(update={"highlights": before.highlights})
         issue = issue.model_copy(update={"content": now})
-    if (now.highlights, now.lead) != (before.highlights, before.lead):
+    if any(getattr(now, x) != getattr(before, x) for x in ("highlights", "lead", "field_pages")):
         notices.append("넘친 글의 뒤 문장을 덜어 냈습니다.")
     if long:
         notices.append(f"핵심 기사 본문이 {long}줄입니다. 정한 {lead_lines}줄보다 깁니다.")

@@ -80,7 +80,7 @@ export function Meanings({ issue, content, busy, dirty, goToProblem }: { issue: 
             </div>
           </details>
         )}
-        <Origins items={issue.items.filter((i) => used.has(i.id))} />
+        <Origins items={[...issue.items, ...issue.studies].filter((i) => used.has(i.id))} />
         <Here.Provider value={here}>
           <Confirm key={row.slot} slot={row.slot} checked={row.checked} />
         </Here.Provider>

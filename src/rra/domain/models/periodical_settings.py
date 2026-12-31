@@ -106,6 +106,14 @@ class FieldPagesSettings(_Config):
     # 연구 칸·쪽 아래 출처·시사점이 있는 모양으로 바꿀 수 있다 (ADR 0150)
     research: bool = False
     feet_named: int = Field(default=12, ge=0, le=60)  # 쪽 아래 출처가 이보다 많으면 매체와 날짜만
+    # 아래는 연구 칸이 있는 모양(research)을 AI 가 쓸 때
+    picks: int = Field(default=3, ge=1, le=10)  # 기본 선택에서 분야마다 먼저 채우는 건수
+    sources: int = Field(default=36, ge=6, le=100)  # 월간 한 호의 소식 출처(monthly.sources 대신)
+    summary_chars: int = Field(default=34, ge=10, le=120)  # 한 문장 요약
+    title_chars: int = Field(default=26, ge=10, le=80)  # 대표 소식의 제목
+    body_chars: int = Field(default=170, ge=40, le=600)  # 대표 소식의 글 — 다섯에서 일곱 줄
+    note_chars: int = Field(default=50, ge=10, le=200)  # 큰 숫자의 설명
+    other_chars: int = Field(default=60, ge=20, le=300)  # 그 밖의 소식 하나의 글
 
 
 class SourceSpec(_Config):
@@ -245,12 +253,22 @@ class DiagramSpec(_Config):
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+HOUR = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
 class ScheduleSlot(_Config):
     """기간이 끝난 뒤 처음 오는 그 요일·시각(한국 시간)에 초안을 만든다."""
 
     enabled: bool = False
     weekday: Weekday = "mon"
-    at: str = Field(default="05:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    at: str = Field(default="01:00", pattern=HOUR)
+
+
+class ScheduleWindow(_Config):
+    """이 사이에만 시작한다(한국 시간). 밖에서 불리면 차례를 쓰지 않고 다음에 열릴 때 한다."""
+
+    opens: str = Field(default="01:00", pattern=HOUR)
+    closes: str = Field(default="03:30", pattern=HOUR)
 
 
 class ScheduleSettings(_Config):
@@ -258,15 +276,24 @@ class ScheduleSettings(_Config):
 
     weekly: ScheduleSlot = ScheduleSlot()
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
-    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
+    window: ScheduleWindow = ScheduleWindow()
+    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 호에 모두
+    # 한 호가 이만큼을 넘으면 만드는 화면이 알린다. 막지 않는다
+    notice_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
     starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
     source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
     retry_minutes: float = Field(default=5, ge=0, le=30)
     limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
-    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
     # 초안 알림을 직원도 켜고 받는가. 끄면 관리자에게만 가고, 전에 켠 기록은 지우지 않는다
     staff_notices: bool = False
+
+    @model_validator(mode="after")
+    def _starts_in_the_window(self) -> ScheduleSettings:
+        opens, closes = self.window.opens, self.window.closes
+        if not all(opens <= slot.at < closes for slot in (self.weekly, self.monthly)):
+            raise ValueError("schedule: at 은 window 의 opens 와 closes 사이여야 합니다")
+        return self
 
 
 class Wording(_Config):
@@ -320,6 +347,29 @@ class PeriodicalCompareSettings(_Config):
     source_chars: int = Field(default=8_000, ge=1_000)  # 자료 하나의 글 — 넘치면 문단을 고른다
 
 
+class StudySettings(_Config):
+    """연구 칸의 후보 (ADR 0152)."""
+
+    sources: tuple[Literal["openalex", "scienceon", "ntis", "kipris"], ...] = (
+        "openalex",
+        "scienceon",
+        "ntis",
+        "kipris",
+    )
+    per_side: int = Field(default=2, ge=1, le=2)  # 월간 한 칸에 해외·국내마다 싣는 수
+    weekly: int = Field(default=3, ge=2, le=4)  # 주간 한 칸에 싣는 수
+    offered: int = Field(default=5, ge=3, le=8)  # 해외·국내마다 담당자에게 보이는 후보
+    judged: int = Field(default=8, ge=3, le=20)  # 해외·국내마다 AI 가 관련성을 보는 후보
+    per_source: int = Field(default=40, ge=5, le=100)  # 자료원 하나에서 받는 수
+    seconds: float = Field(default=60, gt=0, le=300)  # 자리 하나에서 자료원을 기다리는 시간
+    abstract_chars: int = Field(default=2500, ge=300, le=8000)  # AI 에게 보이는 초록
+    title_chars: int = Field(default=24, ge=10, le=60)
+    body_chars: int = Field(default=120, ge=40, le=400)
+    implied_title_chars: int = Field(default=30, ge=10, le=60)
+    implied_reading_chars: int = Field(default=90, ge=40, le=200)
+    implied: int = Field(default=5, ge=2, le=8)  # 시사점 후보
+
+
 class PeriodicalSettings(_Config):
     enabled: bool = False
     staff_sees_draft: bool = False  # 직원이 확정 전 초안의 쪽을 읽는가
@@ -327,6 +377,7 @@ class PeriodicalSettings(_Config):
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
+    studies: StudySettings = Field(default_factory=StudySettings)
     field_pages: FieldPagesSettings = FieldPagesSettings()
     # 정식 이름 → 쓰지 않는 줄임말
     proper_names: dict[str, tuple[str, ...]] = Field(default_factory=dict)

@@ -28,6 +28,7 @@ from rra.domain.models.periodical_content import (
     Content,
     DayLine,
     DeepArticle,
+    FieldPage,
     Highlight,
     LeadArticle,
     MonthFlow,
@@ -47,6 +48,8 @@ from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules.periodical_compare import Fault
 from rra.domain.rules.periodical_compare_plant import is_planted
+from rra.domain.rules.periodical_field_write import shown
+from rra.domain.rules.periodical_fields import main_items
 from rra.domain.rules.periodical_layout import sentences_of
 from rra.domain.rules.periodical_period import weeks_of
 from rra.domain.rules.report_checks import Doubt
@@ -167,7 +170,11 @@ class FakePeriodicalWriter:
         spending.add(self.cost_usd)
 
     async def summarize(
-        self, items: Sequence[FoundItem], *, spending: Spending
+        self,
+        items: Sequence[FoundItem],
+        *,
+        spending: Spending,
+        fields: Sequence[FieldSpec] = (),
     ) -> list[ItemSummary | None]:
         self._pay(spending)
         return [
@@ -225,10 +232,19 @@ class FakePeriodicalWriter:
         items = list(request.items)
         if request.period.kind == "monthly":
             made = self._month(request, items)
+            if request.fields:
+                made = made.model_copy(
+                    update={
+                        "news": [],
+                        "insights": [],
+                        "proposals": [],
+                        "field_pages": _field_pages(request, items, made),
+                    }
+                )
             return parts.only(made, request.parts) if request.parts else made
         lead = next((i for i in items if i.id == request.lead), items[0])
         rest = [i for i in items if i is not lead]
-        return WeeklyContent(
+        made = WeeklyContent(
             highlights=[_highlight(n, i) for n, i in enumerate([lead, *rest][:3], 1)],
             lead=LeadArticle(
                 field=lead.field,
@@ -245,6 +261,11 @@ class FakePeriodicalWriter:
             ),
             news=[_row(n, i) for n, i in enumerate(rest, 1)],
         )
+        if not request.fields:
+            return made
+        plain = made.lead.model_copy(update={"meaning": AiProposal(id="meaning")})
+        pages = _field_pages(request, items, made)
+        return made.model_copy(update={"lead": plain, "news": [], "field_pages": pages})
 
     def _month(self, request: WriteRequest, items: list[NewsItem]) -> MonthlyContent:
         plan, by_id = request.plan or MonthPlan(), {i.id: i for i in items}
@@ -304,6 +325,32 @@ class FakePeriodicalWriter:
                 )
             ],
         )
+
+
+def _field_pages(
+    request: WriteRequest, items: list[NewsItem], main: WeeklyContent | MonthlyContent
+) -> list[FieldPage]:
+    used = main_items(main)
+    out = []
+    for f in request.fields:
+        rows = [i for i in shown(items, f.id, used, 5) if i.summary]
+        page = FieldPage(field=f.id, label=f.label)
+        if rows:
+            first, *rest = rows
+            fig = _figure(first)
+            page = page.model_copy(
+                update={
+                    "summary": _s(first.summary, first),
+                    "figure": fig if fig.measure.value else BigFigure(),
+                    "figure_note": _body(first) if fig.measure.value else [],
+                    "title": _s(first.title, first),
+                    "body": _body(first),
+                    "diagram": _diagram(first),
+                    "others": [_row(n, i) for n, i in enumerate(rest, 1)],
+                }
+            )
+        out.append(page)
+    return out
 
 
 class FakePeriodicalCompare:

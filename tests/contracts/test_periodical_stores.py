@@ -145,6 +145,28 @@ def test_a_turn_is_tried_once(schedule):
     assert [(t.issue, t.result) for t in schedule.tries()] == [(W1, "failed")]
 
 
+def test_why_a_turn_failed_is_kept_beside_the_record(schedule):
+    assert schedule.whys() == {}
+    schedule.explain(W1, "time")
+    schedule.explain(W1, "ai")
+    assert schedule.whys() == {W1: "ai"} and schedule.tries() == []
+
+
+def test_the_reasons_live_in_their_own_file(tmp_path):
+    """앞 버전은 차례의 기록에서 모르는 칸을 거절한다 — 기록 파일의 꼴을 바꾸지 않는다."""
+    book = FilePeriodicalSchedule(tmp_path)
+    book.begin(ScheduledTry(issue=W1, at="1"))
+    book.finish(ScheduledTry(issue=W1, at="1", result="failed"))
+    before = (tmp_path / "schedule.json").read_bytes()
+    book.explain(W1, "time")
+    assert (tmp_path / "schedule.json").read_bytes() == before
+    row = json.loads(before)["tries"][W1]
+    assert set(row) == {"issue", "at", "result", "cost_usd", "told", "notices"}
+    for broken in ("{", "null", '{"whys": 3}'):
+        (tmp_path / "schedule_whys.json").write_text(broken, encoding="utf-8")
+        assert book.whys() == {} and len(book.tries()) == 1
+
+
 def test_watchers_turn_on_and_off(schedule):
     schedule.watch("b", True)
     schedule.watch("a", True)
@@ -403,3 +425,27 @@ def test_a_draft_is_kept_aside_before_it_is_replaced(store):
     with pytest.raises(PeriodicalNotFound):
         store.draft(W1, second.version)
     assert store.ids() == [W1]
+
+
+def test_the_work_beside_an_issue_is_kept_apart(store):
+    from rra.domain.models.periodical_studies import Seat, StudyWork
+
+    with pytest.raises(PeriodicalNotFound):
+        store.work(W1)
+    i, _ = store.create(week())
+    assert store.work(W1) == StudyWork()
+    work = StudyWork(next_candidate=3, seats=[Seat(slot="lead.research", found=2)])
+    store.save_work(W1, work)
+    assert store.work(W1) == work and store.get(W1) == i  # 호는 그대로다
+
+
+def test_a_job_the_older_app_does_not_know_never_hides_the_issue(store, tmp_path):
+    store.create(week())
+    store.save_job(W1, PeriodicalJob(id="a" * 16, kind="find", status="done"))
+    store.save_job(W1, PeriodicalJob(id="b" * 16, kind="studies", status="done"))
+    assert store.job(W1).kind == "studies"
+    kept = tmp_path / "p" / W1 / "job.json"
+    if kept.exists():  # 앞 버전의 앱은 이 파일만 읽는다
+        assert json.loads(kept.read_text("utf-8"))["kind"] == "find"
+    store.save_job(W1, PeriodicalJob(id="c" * 16, kind="write", status="done"))
+    assert store.job(W1).kind == "write"

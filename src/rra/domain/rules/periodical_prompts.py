@@ -9,7 +9,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from rra.domain.models.periodical import FoundItem, NewsItem
-from rra.domain.models.periodical_settings import ConditionSpec, Palette, PeriodicalSettings
+from rra.domain.models.periodical_settings import (
+    ConditionSpec,
+    FieldSpec,
+    Palette,
+    PeriodicalSettings,
+)
 from rra.domain.rules.periodical_numbers import same_measure
 from rra.domain.rules.periodical_spans import compare_order, periods_of
 from rra.domain.rules.periodical_values import in_home_names, plain, showable
@@ -28,6 +33,47 @@ def found_list(items: Sequence[FoundItem], chars: int) -> str:
     return "\n\n".join(
         _doc(f"s{n}", [("제목", i.title), ("매체", i.outlet), ("글", plain(i.text[:chars]))])
         for n, i in enumerate(items, 1)
+    )
+
+
+def main_news(code: str, title: str, body: str) -> str:
+    """연구를 견줄 대표 소식 — 쪽에 실린 글."""
+    return _doc(code, [("제목", title), ("글", body)])
+
+
+def news_texts(items: Sequence[NewsItem], texts: Mapping[str, str], chars: int) -> str:
+    return "\n\n".join(
+        _doc(i.id, [("제목", i.title), ("글", plain((texts.get(i.id) or i.summary)[:chars]))])
+        for i in items
+    )
+
+
+_KINDS = {"paper": "논문", "project": "국가 과제", "patent": "특허"}
+
+
+def study_list(rows: Sequence[tuple[str, NewsItem, str]], chars: int) -> str:
+    """(번호, 자료, 초록) — 종류와 과제의 연구기간을 함께 보인다."""
+    out = []
+    for code, item, text in rows:
+        study = item.study
+        kind = _KINDS.get(study.kind, "") if study else ""
+        if study and study.kind == "patent":
+            kind += "(등록)" if study.status == "registered" else "(공개, 등록 아님)"
+        ends = [d.isoformat() for d in (study.started, study.ended) if d] if study else []
+        said = [("종류", kind), ("제목", item.title), ("연구기간", " ~ ".join(ends))]
+        out.append(_doc(code, [*said, ("초록", plain(text[:chars]))]))
+    return "\n\n".join(out)
+
+
+def said_list(rows: Mapping[str, tuple[str, Sequence[str]]], items: Mapping[str, NewsItem]) -> str:
+    """이 호에 실린 문장 — 번호, 글, 그 출처의 매체."""
+
+    def outlets(sources: Sequence[str]) -> str:
+        return ", ".join(dict.fromkeys(items[i].outlet for i in sources if i in items))
+
+    return "\n".join(
+        escape_untrusted(f"{code} ({outlets(sources)}) {text}")
+        for code, (text, sources) in rows.items()
     )
 
 
@@ -106,8 +152,8 @@ def frames(cfg: PeriodicalSettings) -> str:
     )
 
 
-def field_list(cfg: PeriodicalSettings) -> str:
-    return " / ".join(f"{f.id}={f.label}" for f in cfg.fields)
+def field_list(fields: Sequence[FieldSpec]) -> str:
+    return " / ".join(f"{f.id}={f.label}" for f in fields)
 
 
 def condition_list(cfg: PeriodicalSettings) -> str:

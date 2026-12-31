@@ -22,6 +22,7 @@ function Last({ last, exists }: { last: NonNullable<Scheduled["last"]>; exists: 
         last.label
       )}{" "}
       — {last.result_label}
+      {last.why && `. ${last.why}`}
       {at && ` (${at}${last.cost_usd > 0 ? `, AI 비용 ${usd(last.cost_usd)}` : ""})`}
     </span>
   );
@@ -41,6 +42,11 @@ export function Schedule({ issues }: { /** 목록에 있는 호 — 없는 호�
             <dd className="min-w-0 space-y-1">
               <span className={cn("block", !k.enabled && "text-muted-foreground")}>{k.enabled ? `다음: ${kstTime(k.next_at) || "정해지지 않음"}` : "꺼져 있습니다"}</span>
               {k.last && <Last last={k.last} exists={issues.includes(k.last.issue)} />}
+              {k.missed && (
+                <span className="block break-words font-semibold text-destructive">
+                  {k.missed.label} — {k.missed.text}
+                </span>
+              )}
             </dd>
           </div>
         ))}

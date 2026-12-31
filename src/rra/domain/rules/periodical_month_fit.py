@@ -14,6 +14,7 @@ from rra.domain.models.periodical import Overflow
 from rra.domain.models.periodical_content import (
     DayLine,
     DeepArticle,
+    FieldPage,
     MonthFlow,
     MonthlyContent,
     NewsRow,
@@ -23,7 +24,10 @@ from rra.domain.models.periodical_content import (
     StageCase,
 )
 from rra.domain.models.periodical_diagram import BeforeAfter
+from rra.domain.rules import periodical_field_fit as field_fit
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules.periodical_field_fit import with_next
 from rra.domain.rules.periodical_fit import shorter_highlights
 
 # 쪽마다 덜어 내는 칸 — 도해 안의 글만 넘친 것은 글을 덜어도 그대로다
@@ -40,14 +44,19 @@ _NAMES = {
 LEAD_CHARS = 200  # 4쪽 첫 글 — 견본의 네 줄 안팎. 이보다 길면 사례보다 글을 먼저 던다
 
 
-def _pages(overflows: Iterable[Overflow]) -> set[int]:
+def _pages(content: MonthlyContent, overflows: Iterable[Overflow]) -> set[int]:
+    """넘친 묶음 — 옛 모양의 쪽 번호로. 분야마다 한 쪽이면 앞의 다섯 쪽만 이 길로 덜고, 분야 쪽은
+    `periodical_field_fit` 가 던다."""
     slots = {o.slot for o in overflows}
-    return {
+    if content.field_pages:
+        slots = {s for s in slots if not s.startswith("page.") or int(s[5:]) <= 5}
+    found = {
         page
         for page, names in _NAMES.items()
         if f"page.{page}" in slots
         or any(s == n or s.startswith(f"{n}.") for s in slots for n in names)
     }
+    return found & {2, 3, 4, 5} if content.field_pages else found
 
 
 def _cut(rows: Sequence[Sentence]) -> list[Sentence] | None:
@@ -66,8 +75,10 @@ def lighter(
     """넘친 쪽마다 한 걸음 덜어 낸 내용. 덜 것이 없으면 None. `held`(주간호의 핵심 기사)의 흐름표
     줄은 내리지 않는다."""
     overflows = list(overflows)
-    slots, pages = {o.slot for o in overflows}, _pages(overflows)
+    slots, pages = {o.slot for o in overflows}, _pages(content, overflows)
     update: dict[str, object] = {}
+    if by_field := field_fit.lighter(content, overflows):
+        update["field_pages"] = by_field
     if 2 in pages and (less := shorter_highlights(content.highlights)):
         update["highlights"] = less
     if 3 in pages and (flow := _less_flow(content.flow, slots, held)):
@@ -229,8 +240,9 @@ def restored(
 ) -> MonthlyContent:
     """덜어도 넘침이 남은 쪽은 덜기 전으로 — 담당자가 온전한 글을 보고 고친다. 마지막 쪽은 다른
     쪽의 글을 되돌리면 더 넘치므로 던 채로 둔다."""
-    pages = _pages(left)
-    update: dict[str, object] = {}
+    left = list(left)
+    pages = _pages(after, left)
+    update: dict[str, object] = {"field_pages": field_fit.restored(before, after, left)}
     if 2 in pages:
         update["highlights"] = before.highlights
     if 3 in pages:
@@ -271,6 +283,7 @@ def lowered(before: MonthlyContent, after: MonthlyContent) -> list[str]:
     back = [sum(len(n.body) for n in (c.deep.dark, *c.deep.notes)) for c in (before, after)]
     told("심층 주제 뒤쪽의 글", back[0] - back[1], "문장")
     told("심층 주제 도해", len(before.deep.diagrams) - len(after.deep.diagrams))
+    field_fit.lowered(before, after, told)
     told("분야별 소식", len(before.news) - len(after.news))
     kept = [r for r in before.news if any(same(r, x) for x in after.news)]
     shorter = sum(len(r.body) for r in kept) - sum(len(r.body) for r in after.news)
@@ -297,20 +310,6 @@ def same(a: NewsRow, b: NewsRow) -> bool:
     return a.title == b.title and a.field == b.field
 
 
-def _next[T](before: Sequence[T], after: Sequence[T]) -> list[T]:
-    """`before` 에서 빠진 첫째 것을 제자리에 넣은 `after`."""
-    out, at, added = [], 0, False
-    for x in before:
-        if at < len(after) and after[at] == x:
-            at += 1
-        elif added:
-            continue
-        else:
-            added = True
-        out.append(x)
-    return out
-
-
 def _back[T](before: Sequence[T], after: Sequence[T], one: T) -> list[T]:
     """`one` 을 처음의 자리에."""
     return [x for x in before if x is one or any(x == y for y in after)]
@@ -324,15 +323,23 @@ def offers(before: MonthlyContent, after: MonthlyContent) -> Iterator[Offer]:
     yield from _flow_offers(before.flow, after.flow)
     yield from _deep_offers(before.deep, after.deep)
     yield from _news_offers(before.news, after.news)
+    at = fields.pages(after)
+    for field, key, page in field_fit.offers(before.field_pages, after.field_pages):
+
+        def put(c: MonthlyContent, page: FieldPage = page) -> MonthlyContent:
+            rows = [page if p.field == page.field else p for p in c.field_pages]
+            return _more(c, field_pages=rows)
+
+        yield Offer(at[field], f"{field}.{key}", put)
     for p in before.proposals[len(after.proposals) :][:1]:
         one = p.model_copy(update={"basis": p.basis[:1]})
         yield Offer(7, p.id, lambda c, one=one: _more(c, proposals=[*c.proposals, one]))
     if (n := len(after.insights)) < len(before.insights):
-        most = _next(before.insights, after.insights)
+        most = with_next(before.insights, after.insights)
         yield Offer(7, f"insights{n}", lambda c: _more(c, insights=most))
     for n, p in enumerate(after.proposals):
         if (k := len(p.basis)) < len(whole := before.proposals[n].basis):
-            longer = p.model_copy(update={"basis": _next(whole, p.basis)})
+            longer = p.model_copy(update={"basis": with_next(whole, p.basis)})
             yield Offer(7, f"{p.id}.{k}", lambda c, n=n, x=longer: _with(c, "proposals", n, x))
 
 
@@ -372,7 +379,7 @@ def _deep_offers(before: DeepArticle, after: DeepArticle) -> Iterator[Offer]:
         if len(b.cases) < len(a.cases)
     ]
     for k, n in sorted(short):  # 사례가 적은 상자부터
-        cases = _next(before.stages[n].cases, after.stages[n].cases)
+        cases = with_next(before.stages[n].cases, after.stages[n].cases)
 
         def put(c: MonthlyContent, n: int = n, cases: list[StageCase] = cases) -> MonthlyContent:
             stages = list(c.deep.stages)
@@ -381,7 +388,7 @@ def _deep_offers(before: DeepArticle, after: DeepArticle) -> Iterator[Offer]:
 
         yield Offer(4, f"s{n}.{k}", put)
     if (k := len(after.body)) < len(before.body):
-        longer_body = _next(before.body, after.body)
+        longer_body = with_next(before.body, after.body)
         yield Offer(4, f"body{k}", lambda c: deep(c, body=longer_body))
     for note in before.notes:
         if all(x.id != note.id for x in after.notes):
@@ -397,7 +404,7 @@ def _deep_offers(before: DeepArticle, after: DeepArticle) -> Iterator[Offer]:
     olds = {x.id: x for x in (before.dark, *before.notes)}
     for note in (after.dark, *after.notes):
         if (k := len(note.body)) < len(olds[note.id].body):
-            longer = note.model_copy(update={"body": _next(olds[note.id].body, note.body)})
+            longer = note.model_copy(update={"body": with_next(olds[note.id].body, note.body)})
 
             def more(c: MonthlyContent, x: NoteBlock = longer) -> MonthlyContent:
                 dark = x if c.deep.dark.id == x.id else c.deep.dark
@@ -424,7 +431,7 @@ def _news_offers(before: Sequence[NewsRow], after: Sequence[NewsRow]) -> Iterato
         if now is None or (k := len(now.body)) >= len(old.body):
             continue
 
-        body = _next(old.body, now.body)
+        body = with_next(old.body, now.body)
 
         def longer(
             c: MonthlyContent, old: NewsRow = old, body: list[Sentence] = body
@@ -437,6 +444,11 @@ def _news_offers(before: Sequence[NewsRow], after: Sequence[NewsRow]) -> Iterato
 
 def refused(tried: Sequence[Offer], now: MonthlyContent, over: Iterable[Overflow]) -> list[Offer]:
     """넣어 보니 넘친 쪽의 것. 마지막 쪽이 넘쳤으면 출처를 늘린 것도."""
-    pages = _pages(over)
+    over = list(over)
+    pages = _pages(now, over)
     have = _named(now)
+    if now.field_pages:
+        at = fields.pages(now)
+        pages = pages | {at[f] for f in field_fit.over(now, over)}
+        return [o for o in tried if o.page in pages]
     return [o for o in tried if o.page in pages or (8 in pages and not _named(o.put(now)) <= have)]

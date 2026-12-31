@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 from rra.application.ports import LLMPort
 from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.application.ports.periodical_writer import (
+    AiLimitReached,
     CostCapReached,
     ItemSummary,
     Spending,
@@ -24,6 +25,7 @@ from rra.application.ports.periodical_writer import (
     WriterFailed,
 )
 from rra.application.usecases.argon_first import call_failure
+from rra.application.usecases.write_fields import FieldWriter
 from rra.domain.models.periodical import (
     Cover,
     CoverTopic,
@@ -33,6 +35,7 @@ from rra.domain.models.periodical import (
     Period,
 )
 from rra.domain.models.periodical_content import (
+    AiProposal,
     Content,
     Highlight,
     LeadArticle,
@@ -41,7 +44,7 @@ from rra.domain.models.periodical_content import (
     WeeklyContent,
 )
 from rra.domain.models.periodical_diagram import Diagram
-from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
+from rra.domain.models.periodical_settings import FieldSpec, Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
@@ -78,6 +81,7 @@ SAFER = (
 SHORTER = "\n[다시] 직전 답의 제목은 길거나 소식에 없는 말이 있어 버려졌다. 더 짧고 쉽게 쓴다."
 MISSED = "[다시] 직전 답에 아래 문제가 있었다. 그 글에 빠진 말을 넣어 전체를 다시 쓴다."
 NO_DRAWING = "쓸 수 있는 도해가 없었다. 자료에 있는 짧은 말로만, 이름을 지어내지 말고 다시 만든다."
+NO_NEWS = "[분야별 소식] 따로 쓴다 — news 는 빈 목록으로 둔다\n"
 AGAIN = "[형식 교정] 직전 답은 형식이 틀렸습니다. 설명 없이 지시한 JSON 객체 하나만 내십시오."
 
 
@@ -93,22 +97,36 @@ class WriterVoices:
     lead_prompt: str
     topics_prompt: str
     plan_prompt: str
+    field_prompt: str = ""
 
 
 class WritePeriodical:
     def __init__(self, voices: WriterVoices, meter: LLMCostMeterPort, cfg: PeriodicalSettings):
         self._voices, self._meter, self._cfg = voices, meter, cfg
+        self._fields = FieldWriter(cfg, self._ask_field, self._row, self._left_out)
+
+    async def _ask_field(self, prompt, read, spending, look):
+        v = self._voices
+        return await self._ask(v.write, v.field_prompt, prompt, read, spending, look)
+
+    async def ask(self, llm, system, prompt, read, spending, look=None):
+        """묻고, 형식이 틀리거나 빠진 것이 있으면 한 번 더 묻는다 — 연구 후보도 이 길을 쓴다."""
+        return await self._ask(llm, system, prompt, read, spending, look)
 
     async def summarize(
-        self, items: Sequence[FoundItem], *, spending: Spending
+        self,
+        items: Sequence[FoundItem],
+        *,
+        spending: Spending,
+        fields: Sequence[FieldSpec] = (),
     ) -> list[ItemSummary | None]:
         """검사에 걸려 비게 된 것은 한 번만 더 부탁한다 — 큰 소식이 요약이 없어 빠지지 않게."""
-        out = await self._summaries(items, spending)
+        out = await self._summaries(items, spending, fields=fields)
         blank = [n for n, x in enumerate(out) if (x is None or not x.summary) and items[n].text]
         if not blank or not any(out):
             return out
         try:
-            again = await self._summaries([items[n] for n in blank], spending, SAFER)
+            again = await self._summaries([items[n] for n in blank], spending, SAFER, fields)
         except CostCapReached:
             raise
         except WriterFailed:
@@ -119,13 +137,17 @@ class WritePeriodical:
         ]
 
     async def _summaries(
-        self, items: Sequence[FoundItem], spending: Spending, more: str = ""
+        self,
+        items: Sequence[FoundItem],
+        spending: Spending,
+        more: str = "",
+        fields: Sequence[FieldSpec] = (),
     ) -> list[ItemSummary | None]:
         if not items:
             return []
         cfg, v = self._cfg, self._voices
         prompt = (
-            f"[분야] {prompts.field_list(cfg)}\n"
+            f"[분야] {prompts.field_list(fields or cfg.fields)}\n"
             f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[요약의 길이] 한 문장 {cfg.text.sentence_chars}자까지, 두 문장까지\n\n"
             f"[자료 {len(items)}건]\n{prompts.found_list(items, cfg.ai.summary_chars)}{more}"
@@ -235,6 +257,14 @@ class WritePeriodical:
         article = await self._lead(request, lead, items, base, spending)
         if not (highlights and chosen in highlights[0].title.sources):
             highlights = [*self._from_article(article, base), *highlights]
+        if request.fields:
+            limit = self._cfg.text.highlight_chars
+            page = WeeklyContent(
+                highlights=[fit.short_highlight(h, limit) for h in highlights],
+                lead=article.model_copy(update={"meaning": AiProposal(id="meaning")}),
+            )
+            pages = await self._fields.pages(request, base, page, spending)
+            return page.model_copy(update={"field_pages": pages})
         shown = {s for h in highlights[: self._cfg.weekly.highlights] for s in h.title.sources}
         rest = [i for i in request.items if i is not lead and i.id not in shown]
         made = [self._row(rows.get(i.id), i, base) for i in rest]
@@ -292,7 +322,8 @@ class WritePeriodical:
             f"한눈에의 본문은 합쳐 {cfg.text.highlight_chars}자까지, "
             f"분야별 소식의 본문은 합쳐 {cfg.text.news_chars}자까지\n"
             f"[핵심 기사] {f'{lead} 로 정했다' if lead else '하나를 고른다'}"
-            " — 이 소식이 한눈에의 첫 줄이다\n\n"
+            " — 이 소식이 한눈에의 첫 줄이다\n"
+            f"{NO_NEWS if request.fields else ''}\n"
             f"[소식]\n{prompts.item_list(request.items, cfg, request.texts)}"
         )
 
@@ -473,7 +504,8 @@ class WritePeriodical:
             except Exception as exc:  # 까닭의 갈래만 남긴다 — 예외의 글에 자료가 섞일 수 있다
                 reason = call_failure(exc)
                 logger.warning("periodical.ai reason=%s kind=%s", reason, type(exc).__name__)
-                raise WriterFailed(WHY.get(reason, FAILED)) from None
+                kind = AiLimitReached if reason in ("budget", "rate_limit") else WriterFailed
+                raise kind(WHY.get(reason, FAILED)) from None
             finally:
                 spending.add(tally.usd)
                 spending.estimated += tally.estimated

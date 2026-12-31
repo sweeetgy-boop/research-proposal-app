@@ -37,6 +37,23 @@ _OWN: dict[str, tuple[str, ...]] = {
 }
 
 
+def field_part(label: str) -> str:
+    """분야 한 쪽의 묶음 이름 — 분야마다 한 쪽인 호에서 NEWS·IDEAS 대신이다."""
+    return f"{label} 분야"
+
+
+def fields_of(content: MonthlyContent) -> dict[str, str]:
+    """분야 → 그 쪽의 묶음 이름."""
+    return {p.field: field_part(p.label or p.field) for p in content.field_pages}
+
+
+def names_of(content: MonthlyContent) -> list[str]:
+    """이 호의 묶음 모두, 쪽의 차례대로."""
+    if not content.field_pages:
+        return list(PARTS)
+    return [GLANCE, FLOW, STAGES, FIGURES, *fields_of(content).values()]
+
+
 # ── 핵심과 심층 주제 ─────────────────────────────────────
 def _nearest(rows: Sequence[Suggestion], topic: Suggestion) -> Suggestion | None:
     """심층 주제와 바탕 소식이 가장 많이 겹치는 핵심. 하나도 겹치지 않으면 None."""
@@ -218,13 +235,17 @@ def other_topic(content: MonthlyContent, plan: MonthPlan | None) -> bool:
     return bool(topic and content.deep.about and content.deep.about != topic.title)
 
 
-def to_write(content: object, plan: MonthPlan | None) -> list[str]:
-    """이어 쓸 묶음 — 글이 없는 것과, 주제가 바뀐 심층 두 쪽."""
-    if not isinstance(content, MonthlyContent) or content.field_pages:
-        return []  # 분야마다 한 쪽인 호는 아직 묶음으로 이어 쓰지 않는다
+def to_write(
+    content: object, plan: MonthPlan | None, picked: Collection[str] | None = None
+) -> list[str]:
+    """이어 쓸 묶음 — 글이 없는 것과, 주제가 바뀐 심층 두 쪽. `picked` 는 고른 소식이 있는 분야:
+    소식이 없는 분야의 빈 쪽은 이어 쓸 것이 아니다. None 이면 분야 쪽을 AI 가 쓰지 않는 모양이다."""
+    if not isinstance(content, MonthlyContent) or (content.field_pages and picked is None):
+        return []
     have, changed = written(content), other_topic(content, plan)
     again = {p for p in (STAGES, FIGURES) if changed or not have[STAGES]}
-    return [p for p in PARTS if not have[p] or p in again]
+    bare = {name for f, name in fields_of(content).items() if f not in (picked or ())}
+    return [p for p in names_of(content) if (not have[p] and p not in bare) or p in again]
 
 
 def only(content: MonthlyContent, names: Collection[str]) -> MonthlyContent:
@@ -242,13 +263,17 @@ def _taken(old: MonthlyContent, new: MonthlyContent, names: Collection[str]) -> 
     elif FIGURES in names:
         back = {n: getattr(new.deep, n) for n in ("diagrams", "dark", "notes")}
         update["deep"] = old.deep.model_copy(update=back)
+    if old.field_pages or new.field_pages:
+        mine, was = fields_of(new), {p.field: p for p in old.field_pages}
+        taken = {p.field: p for p in new.field_pages if mine[p.field] in names}
+        update["field_pages"] = [*(was | taken).values()]
     return old.model_copy(update=update)
 
 
 def joined(old: MonthlyContent, new: MonthlyContent, asked: Collection[str]) -> MonthlyContent:
     """이미 쓴 글은 그대로 두고, 이어 쓴 묶음 가운데 받은 것만 넣는다."""
     have = written(new)
-    done = _taken(old, new, [p for p in asked if have[p] and p != IDEAS])
+    done = _taken(old, new, [p for p in asked if have.get(p) and p != IDEAS])
     return _with_ideas(done, old, new) if IDEAS in asked else done
 
 
@@ -274,37 +299,54 @@ def empty(content: MonthlyContent) -> bool:
 def written(content: MonthlyContent) -> dict[str, bool]:
     """묶음마다 글이 있는가."""
     deep = content.deep
-    return {
+    front = {
         GLANCE: bool(content.highlights),
         FLOW: any(w.lines for w in content.flow.weeks),
         STAGES: bool(deep.title.text and deep.body),
         FIGURES: bool(deep.diagrams or deep.notes or deep.dark.title.text),
+    }
+    if content.field_pages:
+        names = fields_of(content)
+        return front | {
+            # "다른 쪽에 실은 소식" 한 줄은 앱이 적는다 — 그 쪽의 글을 썼다는 뜻이 아니다
+            names[p.field]: bool(p.title.text and p.body)
+            for p in content.field_pages
+        }
+    return front | {
         NEWS: bool(content.news),
         IDEAS: bool(content.insights and content.proposals),
     }
 
 
-def unwritten(content: object) -> str:
-    """월간에서 글이 없는 묶음을 알리는 글 — 모두 있거나 아직 쓰지 않았으면 빈칸."""
-    if not isinstance(content, MonthlyContent) or content.field_pages:
+def unwritten(content: object, picked: Collection[str] | None = None) -> str:
+    """월간에서 글이 없는 묶음을 알리는 글 — 모두 있거나 아직 쓰지 않았으면 빈칸. `picked` 는
+    `to_write` 와 같다."""
+    if not isinstance(content, MonthlyContent):
         return ""
+    if content.field_pages:
+        return _left(to_write(content, None, picked))
     have = written(content)
     half = [n for n in HALVES.values() if n not in halves(content)]
     names = [*(p for p in PARTS if not have[p] and p != IDEAS), *half]
     if len(half) == 2:
         names[-2:] = [IDEAS]
-    empty = ", ".join(names)
-    return f"글이 없는 묶음: {empty}. [모자란 묶음만 이어 쓰기]를 눌러 주십시오." if empty else ""
+    return _left(names)
+
+
+def _left(names: Sequence[str]) -> str:
+    said = ", ".join(names)
+    return f"글이 없는 묶음: {said}. [모자란 묶음만 이어 쓰기]를 눌러 주십시오." if said else ""
 
 
 def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str], list[str]]:
     """(쓸 내용, 앞의 글을 그대로 둔 묶음, 비어 있는 묶음)."""
     have = written(new)
-    gone = [p for p in PARTS if not have[p]]
+    every = names_of(new)
+    gone = [p for p in every if not have[p]]
     before = written(old) if isinstance(old, MonthlyContent) else {}
     if not (gone and isinstance(old, MonthlyContent)):
         return new, [], gone
-    kept = [p for p in _OWN if p in gone and before[p] and p != IDEAS]
+    kept = [p for p in gone if before.get(p) and p not in (STAGES, FIGURES, IDEAS)]
     whole = before[STAGES] and before[FIGURES] and old.deep.about == new.deep.about
     if before[STAGES] and (STAGES in gone or (FIGURES in gone and whole)):
         kept += [p for p in (STAGES, FIGURES) if before[p]]
@@ -316,5 +358,5 @@ def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str],
     if kept:
         done = done.model_copy(update={"hand_edited": old.hand_edited})
     now = written(done)
-    names = [p for p in (*PARTS, *HALVES.values()) if p in kept]
-    return done, names, [p for p in PARTS if not now[p]]
+    names = [p for p in (*every, *HALVES.values()) if p in kept]
+    return done, names, [p for p in every if not now[p]]

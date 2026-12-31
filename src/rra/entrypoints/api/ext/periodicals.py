@@ -10,6 +10,7 @@
 
 만들기 — 관리자만. 값이 틀려도 403 이 먼저다(`gated`). AI·검색·그림을 부르는 것은 `/ai/`
 아래이고 202 로 바로 돌아온다
+- GET  /v1/periodicals/costs                        호마다 든 AI 비용과 이번 달 합계
 - GET  /v1/periodicals/periods?kind=                끝난 기간
 - POST /v1/periodicals `{kind, day}`
 - POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover|compare
@@ -17,6 +18,9 @@
 - PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
 - PUT  /v1/periodicals/{id}/layout · /items/{item}/field   초안의 모양 · 소식의 분야
 - PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals · /compared
+- GET · PUT /v1/periodicals/{id}/studies            연구 칸의 후보 · 고르기(빈 것은 칸을 뺀다)
+- POST /v1/periodicals/{id}/ai/studies|study-text    후보 찾기(검색어를 고쳐서도) · 고른 것의 글
+- POST /v1/periodicals/{id}/ai/implied · PUT …/implied  월간의 시사점 후보 찾기 · 두세 개 고르기
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
 
@@ -47,9 +51,12 @@ from rra.application.services.periodical_desk import (
     CannotFix,
     CoverChange,
     PeriodicalBusy,
+    PeriodicalDesk,
     PeriodicalRejected,
     Step,
 )
+from rra.application.services.periodical_implied import ImpliedView
+from rra.application.services.periodical_studies import SeatView, words_of
 from rra.domain.models.periodical import (
     DEFAULT_COVER,
     ISSUE_ID,
@@ -60,14 +67,16 @@ from rra.domain.models.periodical import (
     WeekChoice,
 )
 from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules import periodical_costs as costs
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
-from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_research as research
 from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
@@ -205,6 +214,32 @@ class PeriodicalVersionIn(_Versioned):
     pass
 
 
+Slot = Annotated[str, Field(pattern=r"^$|^(?:lead|fields\.[a-z0-9_]{1,40})\.research$")]
+Word = Annotated[str, Field(min_length=1, max_length=60)]
+
+
+class PeriodicalStudyPicksIn(_In):
+    slot: Slot
+    picks: list[Annotated[str, Field(pattern=r"^c[1-9]\d{0,5}$")]] = Field(max_length=4)
+
+
+class PeriodicalStudiesIn(_In):
+    slot: Slot = ""  # 비면 아직 찾지 않은 자리 모두
+    topic: str = Field(default="", max_length=30)
+    ko: list[Word] = Field(default_factory=list, max_length=4)
+    en: list[Word] = Field(default_factory=list, max_length=4)
+    replace: bool = False
+
+
+class PeriodicalImpliedIn(_Versioned):
+    picks: list[Annotated[str, Field(pattern=r"^i[1-9]$")]] = Field(max_length=3)
+
+
+class PeriodicalStudyTextIn(_In):
+    slot: Slot = ""
+    replace: bool = False
+
+
 # ── 응답 모양 ───────────────────────────────────────────
 def _image_url(prefix: str, issue: Issue, name: str) -> str:
     return f"{prefix}/periodicals/{issue.id}/images/{name or DEFAULT_COVER}"
@@ -277,6 +312,14 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
             }
             for i in issue.items
         ],
+        "studies": [
+            {
+                **i.model_dump(mode="json", exclude={"terms", "facts", "study"}),
+                "date_label": periods.date_label(i.published),
+                "source_line": layout.source_line(i),
+            }
+            for i in issue.studies
+        ],
         "picks": issue.picks,
         "lead": issue.lead,
         "weeks": [
@@ -310,10 +353,12 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
             "unpriced_pictures": unpriced,
             "text_usd": issue.text_cost_usd,
             "unpriced_calls": issue.unpriced_calls,
+            "total_usd": desk.cost(issue).usd,
+            "notice": desk.cost_notice(issue),
         },
         "content": issue.content.model_dump(mode="json") if issue.content else None,
         "slots": slots,
-        "to_write": month_parts.to_write(issue.content, issue.plan),
+        "to_write": flow.to_write(issue, desk.settings),
         "lowered": [
             {
                 "id": x.id,
@@ -343,8 +388,112 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
         },
         "not_names": [{"label": label, **n.model_dump()} for label, n in flow.cleared_names(issue)],
         "advice": desk.advice(issue),
+        "has_studies": desk.has_studies(issue),
         "job": _job(job),
         "trust": "untrusted",
+    }
+
+
+def _seat(view: SeatView) -> dict[str, Any]:
+    """연구 칸 한 자리의 후보 — 까닭·장단점·걸리는 점까지. 담당자만 본다."""
+    seat = view.seat
+    head = {"slot": view.slot, "label": view.label, "searched": bool(seat and seat.at)}
+    if seat is None:
+        return {**head, "stale": False, "candidates": [], "picks": [], "chosen": False}
+    rows = []
+    for c in seat.candidates:
+        study = c.item.study
+        usable, notes = view.notes.get(c.id, (False, ()))
+        rows.append(
+            {
+                "id": c.id,
+                "side": study.side if study else "",
+                "title": c.item.title,
+                "label": research.kind_label(study) if study else "",
+                "line": research.said_study(c.item).line,
+                "source_line": layout.source_line(c.item),
+                "url": c.item.url,
+                "summary": c.item.summary,
+                "fit": study.fit.model_dump() if study and study.fit else None,
+                "usable": usable,
+                "notes": list(notes),
+                "written": c.id in seat.written,
+            }
+        )
+    return {
+        **head,
+        "stale": view.stale,
+        "query": seat.query.model_dump(),
+        "found": seat.found,
+        "left_out": seat.left_out,
+        "failed": [f.model_dump() for f in seat.failed],
+        "candidates": rows,
+        "picks": seat.picks,
+        "chosen": seat.chosen,
+    }
+
+
+def _implied(view: ImpliedView | None) -> dict[str, Any] | None:
+    """시사점 후보 — 사실은 이 호의 문장 그대로다."""
+    if view is None:
+        return None
+    rows = []
+    for c in view.found.rows:
+        usable, notes = view.notes.get(c.row.id, (False, ()))
+        facts = [{"label": f.label, **f.text.model_dump(include={"text", "sources"})}
+                 for f in c.row.facts]  # fmt: skip
+        own = c.row.model_dump(include={"id", "title", "reading"})
+        rows.append(
+            {
+                **own,
+                "facts": facts,
+                "reason": c.reason,
+                "usable": usable,
+                "notes": list(notes),
+                "picked": c.row.id in view.picked,
+            }
+        )
+    return {"lead": view.found.lead, "point": view.found.point, "rows": rows}
+
+
+def _studies(desk: PeriodicalDesk, issue: Issue) -> dict[str, Any]:
+    return {
+        "seats": [_seat(r) for r in desk.seats(issue)],
+        "implied": _implied(desk.implied(issue)),
+        "trust": "untrusted",
+    }
+
+
+def _costs(
+    board: costs.CostBoard, broken: int, have: set[str], cfg: PeriodicalSettings
+) -> dict[str, Any]:
+    """호 번호와 금액뿐이다 — 글과 사람은 없다."""
+    return {
+        "month": f"{board.month.year}년 {board.month.month}월",
+        "month_usd": board.month_usd,
+        "month_unpriced": board.month_unpriced,
+        "before_usd": board.before,
+        "before_note": costs.BEFORE_NOTE if board.before else "",
+        "unread": broken,
+        "cap_usd": cfg.schedule.max_cost_usd,
+        "notice_usd": cfg.schedule.notice_cost_usd,
+        "issues": [
+            {
+                "issue": r.issue,
+                "exists": r.issue in have,  # 자료가 없어 없앤 빈 호의 비용도 남는다
+                "kind_label": periods.KIND_LABELS[periods.period_of_id(r.issue).kind],
+                "label": periods.label(periods.period_of_id(r.issue)),
+                "usd": r.usd,
+                "before_usd": r.before,
+                "unpriced": r.unpriced,
+                "high": bool(costs.notice(r, cfg)),
+                "by_kind": [
+                    {"label": costs.KIND_LABELS.get(kind, "그 밖"), "usd": usd}
+                    for kind, usd in r.by_kind
+                ],
+            }
+            for r in board.rows
+        ],
     }
 
 
@@ -478,6 +627,12 @@ def register(app, ctx) -> None:
             ]
         }
 
+    @only("GET", f"{base}/costs")
+    async def periodical_costs() -> dict[str, Any]:
+        with told():
+            board, broken = desk.cost_board()
+            return _costs(board, broken, set(desk.store.ids()), desk.settings)
+
     @app.get(base)
     async def periodical_list(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
@@ -610,6 +765,53 @@ def register(app, ctx) -> None:
     async def periodical_compare(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         return begin(request, issue_id, Step("compare"))
 
+    # ── 연구 칸 ───────────────────────────────────────────
+    @only("GET", f"{base}/{{issue_id}}/studies")
+    async def periodical_studies(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        maker(request)
+        with told():
+            return ctx.clean_data(_studies(desk, desk.get(issue_id)))
+
+    @only("PUT", f"{base}/{{issue_id}}/studies")
+    async def periodical_pick_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudyPicksIn
+    ) -> dict[str, Any]:
+        maker(request)
+        with told():
+            issue = desk.pick_studies(issue_id, body.slot, body.picks)
+            return ctx.clean_data(_studies(desk, issue))
+
+    @only("POST", f"{base}/{{issue_id}}/ai/implied", status_code=202)
+    async def periodical_find_implied(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("implied"))
+
+    @only("PUT", f"{base}/{{issue_id}}/implied")
+    async def periodical_pick_implied(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalImpliedIn
+    ) -> dict[str, Any]:
+        who = maker(request)
+        with told():
+            return view(
+                desk.pick_implied(who, issue_id, base_version=body.base_version, picks=body.picks)
+            )
+
+    @only("POST", f"{base}/{{issue_id}}/ai/studies", status_code=202)
+    async def periodical_find_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudiesIn
+    ) -> dict[str, Any]:
+        query = words_of(body.topic, body.ko, body.en) if body.ko or body.en else None
+        if query is not None and not body.slot:
+            maker(request)
+            raise ApiProblem(422, "검색어를 고칠 자리를 골라 주십시오.", code="no_slot")
+        step = Step("studies", slot=body.slot, query=query, replace=body.replace)
+        return begin(request, issue_id, step)
+
+    @only("POST", f"{base}/{{issue_id}}/ai/study-text", status_code=202)
+    async def periodical_tell_studies(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalStudyTextIn
+    ) -> dict[str, Any]:
+        return begin(request, issue_id, Step("study_text", slot=body.slot, replace=body.replace))
+
     @only("POST", f"{base}/{{issue_id}}/ai/items", status_code=201)
     async def periodical_enter(
         request: Request, issue_id: IssueIdIn, body: PeriodicalEntryIn
@@ -644,7 +846,9 @@ def register(app, ctx) -> None:
     async def periodical_progress(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         maker(request)
         with told():
-            return {"version": desk.get(issue_id).version, "job": _job(desk.progress(issue_id))}
+            job = _job(desk.progress(issue_id))
+            issue = desk.get(issue_id)
+        return {"version": issue.version, "job": job, "cost_notice": desk.cost_notice(issue)}
 
     @only("POST", f"{base}/{{issue_id}}/stop")
     async def periodical_stop(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:

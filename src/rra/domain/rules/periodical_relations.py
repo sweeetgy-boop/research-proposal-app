@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from rra.domain.models.periodical_content import (
     BigFigure,
     Content,
+    FieldPage,
     Highlight,
     LeadArticle,
     MonthlyContent,
@@ -213,8 +214,14 @@ def settled(content: WeeklyContent, read: Mapping[str, str]) -> WeeklyContent:
                 h.model_copy(update={"body": loose(h.body)}) for h in content.highlights
             ],
             "news": [r.model_copy(update={"body": loose(r.body)}) for r in content.news],
+            "field_pages": [_page_loose(p, loose) for p in content.field_pages],
         }
     )
+
+
+def _page_loose(p: FieldPage, loose: Callable[[Sequence[Sentence]], list[Sentence]]) -> FieldPage:
+    others = [r.model_copy(update={"body": loose(r.body)}) for r in p.others]
+    return p.model_copy(update={"body": loose(p.body), "others": others})
 
 
 def month_settled(content: MonthlyContent, read: Mapping[str, str]) -> MonthlyContent:
@@ -234,6 +241,7 @@ def month_settled(content: MonthlyContent, read: Mapping[str, str]) -> MonthlyCo
             ],
             "deep": deep.model_copy(update=parts),
             "news": [r.model_copy(update={"body": loose(r.body)}) for r in content.news],
+            "field_pages": [_page_loose(p, loose) for p in content.field_pages],
             "insights": loose(content.insights),
         }
     )
@@ -248,6 +256,10 @@ def _sentences(content: Content) -> Iterator[tuple[str, Sentence]]:
         yield from (("핵심 기사", s) for s in content.lead.body)
     for r in content.news:
         yield from (("분야별 소식", s) for s in r.body)
+    for p in content.field_pages:
+        name = p.label or p.field
+        yield from ((name, s) for s in p.body)
+        yield from ((f"{name} 그 밖의 소식", s) for r in p.others for s in r.body)
 
 
 def _month_sentences(content: MonthlyContent) -> Iterator[tuple[str, Sentence]]:

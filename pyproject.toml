@@ -49,6 +49,9 @@ packages = ["src/rra"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# 오지 않는 신호를 기다리는 시험이 끝없이 매달리지 않게 — 10분이면 어디서 멈췄는지 찍고 끝낸다
+faulthandler_timeout = 600
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 100
@@ -594,6 +597,8 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
                   "rra.domain.rules.periodical_month_fit",
                   "rra.domain.rules.periodical_lowered",
+                  "rra.domain.rules.periodical_field_fit",
+                  "rra.domain.rules.periodical_field_write",
                   "rra.domain.rules.periodical_month_parts",
                   "rra.domain.rules.periodical_polish",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
@@ -601,6 +606,11 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_ahead", "rra.domain.rules.periodical_choosing",
                   "rra.domain.rules.periodical_infographic", "rra.domain.rules.periodical_proper",
                   "rra.domain.rules.periodical_put", "rra.domain.rules.periodical_research",
+                  "rra.domain.rules.periodical_seats", "rra.domain.rules.periodical_implied",
+                  "rra.domain.models.periodical_studies",
+                  "rra.domain.models.periodical_records",
+                  "rra.domain.rules.periodical_costs", "rra.domain.rules.periodical_trail",
+                  "rra.domain.rules.periodical_review",
                   "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
@@ -609,7 +619,13 @@ allow_indirect_imports = true
 [[tool.importlinter.contracts]]
 name = "periodical desk knows only its own ports — no document, run or live search store"
 type = "forbidden"
-source_modules = ["rra.application.services.periodical_desk"]
+source_modules = ["rra.application.services.periodical_desk",
+                  "rra.application.services.periodical_studies",
+                  "rra.application.services.periodical_implied",
+                  "rra.application.services.periodical_records",
+                  "rra.application.services.periodical_review",
+                  "rra.application.ports.periodical_records",
+                  "rra.application.ports.periodical_studies"]
 forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
                      "rra.application.services.project_manager",
                      "rra.application.ports.llm", "rra.application.ports.repository",
@@ -735,7 +751,10 @@ allow_indirect_imports = true
 name = "periodical writer only writes — no store, search or picture"
 type = "forbidden"
 source_modules = ["rra.application.usecases.write_periodical",
-                  "rra.application.usecases.write_monthly", "rra.application.ports.llm_cost"]
+                  "rra.application.usecases.write_monthly",
+                  "rra.application.usecases.find_studies",
+                  "rra.application.usecases.imply_meaning",
+                  "rra.application.usecases.write_fields", "rra.application.ports.llm_cost"]
 forbidden_modules = ["rra.application.services", "rra.application.ports.periodical_store",
                      "rra.application.ports.periodical_cover", "rra.application.ports.figures",
                      "rra.application.ports.repository", "rra.application.ports.run_store",

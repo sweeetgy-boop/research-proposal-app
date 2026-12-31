@@ -7,6 +7,7 @@ import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { cn } from "@/lib/utils";
@@ -91,7 +92,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     const now = issue.steps.find((s) => s.state === "now")?.key ?? "find";
     return now === "period" ? "find" : now;
   });
-  const job = useProgress(issue);
+  const { job, costNotice } = useProgress(issue);
   // 확정하는 동안에도 잠근다 — 끝나면 읽기 화면으로 바뀌어 그사이 쓴 글이 갈 곳이 없다
   const fixing = useFixing(issue.id);
   const busy = isActive(job) || fixing;
@@ -152,7 +153,6 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
   ];
   const rows = issue.steps.filter((s) => s.key !== "period");
   const title = rows.find((s) => s.key === step)?.label ?? "";
-  const spent = issue.cost.pictures_usd + issue.cost.text_usd;
   const unknown = issue.cost.unpriced_calls + issue.cost.unpriced_pictures;
   return (
     <div className="space-y-4">
@@ -163,7 +163,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {issue.scheduled && "자동으로 만든 초안 · "}
-          {issue.range_label} · 지금까지 든 AI 비용 {usd(spent)}
+          {issue.range_label} · 지금까지 든 AI 비용 {usd(issue.cost.total_usd)}
           {unknown > 0 && ` (값을 모르는 ${unknown}건은 뺌)`}
         </p>
         {issue.published > 0 && (
@@ -175,6 +175,11 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
           </p>
         )}
       </div>
+      {costNotice && (
+        <Alert variant="warning" data-testid="cost-notice">
+          <AlertDescription>{costNotice}</AlertDescription>
+        </Alert>
+      )}
       {/* relative — 단추 안의 sr-only 글이 이 칸 밖으로 나가 화면을 옆으로 밀지 않게 */}
       <nav aria-label="만드는 단계" className="relative overflow-x-auto">
         <ol className="flex min-w-max gap-2 pb-1">

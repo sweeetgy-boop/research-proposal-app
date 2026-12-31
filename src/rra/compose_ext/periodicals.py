@@ -11,7 +11,8 @@ NEEDS_PROJECTS = False  # 과제와 무관하다 — 부서의 간행물이다
 logger = logging.getLogger("rra.periodical")
 
 
-def build(parts):
+def build(parts, *, store=None, printing=None):
+    """`store`·`printing` 은 시험 도구만 준다 — 가짜 모드도 파일에 남기거나 진짜로 찍을 때."""
     from rra.domain.models.periodical_settings import PeriodicalSettings
 
     cfg = parts.feature_config("periodicals", PeriodicalSettings)
@@ -19,6 +20,7 @@ def build(parts):
         return None
     from rra.adapters import system
     from rra.application.services.periodical_desk import PeriodicalDesk
+    from rra.application.services.periodical_records import PeriodicalRecords
     from rra.compose_ext import _periodical_parts as outer
 
     folder = Path(parts.settings.config_dir)
@@ -30,11 +32,12 @@ def build(parts):
     if writer is None:
         logger.warning("periodicals.not_ready part=writer")
         return None
-    pages, printer, hwpx = outer.printing(parts, cfg)
+    pages, printer, hwpx = printing or outer.printing(parts, cfg)
+    store, sources = store or _store(parts), outer.sources(parts, cfg)
     return PeriodicalDesk(
         settings=cfg,
-        store=_store(parts),
-        sources=outer.sources(parts, cfg),
+        store=store,
+        sources=sources,
         writer=writer,
         painter=outer.painter(parts, cfg, covers),
         pages=pages,
@@ -45,8 +48,21 @@ def build(parts):
         clock=parts.clock,
         today=system.korea_today,  # 기간이 끝났는지는 한국 날짜로 본다
         new_token=parts.new_token,
+        records=PeriodicalRecords(_records(store), parts.clock),
         comparer=outer.comparer(parts, cfg),
+        studies=outer.studies(parts, cfg, store, sources, writer),
+        implied=outer.implied(parts, cfg, store, writer),
     )
+
+
+def _records(store):
+    """비용과 AI 가 쓴 글의 기록 — 호의 파일과 같은 자리에 둔다."""
+    from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+    from rra.adapters.periodicals.records import FilePeriodicalRecords, MemoryPeriodicalRecords
+
+    if isinstance(store, MemoryPeriodicalStore):
+        return MemoryPeriodicalRecords()
+    return FilePeriodicalRecords(store.root)
 
 
 def _store(parts):

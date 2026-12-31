@@ -33,6 +33,43 @@ def writer(parts, cfg):
     return _periodical_ai.writer(parts, cfg)
 
 
+def studies(parts, cfg, store, sources, writer):
+    """StudyBoard — 연구 칸의 후보와 글 (ADR 0152). 그 모양을 쓰지 않으면 None."""
+    if not (cfg.field_pages.enabled and cfg.field_pages.research):
+        return None
+    from rra.application.services.periodical_studies import StudyBoard
+
+    if parts.fake:
+        from rra.adapters.fake.periodical_studies import FakeStudyEditor
+
+        editor = FakeStudyEditor(cfg)
+    else:
+        from rra.compose_ext import _periodical_ai
+        from rra.compose_ext._periodical_sources import study_sources
+
+        editor = _periodical_ai.studies(
+            parts, cfg, study_sources(parts.settings, cfg, sources), writer
+        )
+    return StudyBoard(store=store, editor=editor, settings=cfg, clock=parts.clock)
+
+
+def implied(parts, cfg, store, writer):
+    """ImpliedBoard — 월간의 시사점 후보 (ADR 0152). 그 모양을 쓰지 않으면 None."""
+    if not (cfg.field_pages.enabled and cfg.field_pages.research):
+        return None
+    from rra.application.services.periodical_implied import ImpliedBoard
+
+    if parts.fake:
+        from rra.adapters.fake.periodical_studies import FakeImplier
+
+        maker = FakeImplier(cfg)
+    else:
+        from rra.compose_ext import _periodical_ai
+
+        maker = _periodical_ai.implied(parts, cfg, writer)
+    return ImpliedBoard(store=store, implier=maker, clock=parts.clock)
+
+
 def comparer(parts, cfg):
     """PeriodicalComparer — 쓴 글을 자료와 견준다. 꺼져 있으면 None."""
     if not cfg.compare.enabled:
