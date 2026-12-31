@@ -29,8 +29,10 @@ def home(tmp_path, monkeypatch, cut_off, request):  # noqa: F811
     settings = real(tmp_path)
     path = settings.config_dir / "periodicals.yaml"
     text = path.read_text("utf-8")
-    assert text.count("  for_new: false\n") == 1 and "\n  research:" not in text
-    path.write_text(text.replace("  for_new: false\n", "  for_new: false\n  research: true\n"))
+    # 저장소의 스위치가 켜져 있든 꺼져 있든 이 시험은 켠 채로 돈다
+    kept = "".join(x for x in text.splitlines(True) if not x.startswith("  research:"))
+    assert kept.count("  for_new: false\n") == 1
+    path.write_text(kept.replace("  for_new: false\n", "  for_new: false\n  research: true\n"))
     monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
     fakes = (FakePeriodicalPages(), FakePeriodicalPrinter(), FakePeriodicalHwpx())
     monkeypatch.setattr(outer, "printing", lambda parts, cfg: fakes)
