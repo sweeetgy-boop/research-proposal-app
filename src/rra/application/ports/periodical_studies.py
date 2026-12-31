@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from rra.application.ports.periodical_writer import Spending
-from rra.domain.models.periodical import NewsItem, Period
+from rra.domain.models.periodical import Issue, NewsItem, Period
 from rra.domain.models.periodical_content import Research
 from rra.domain.models.periodical_studies import (
     Candidate,
@@ -87,8 +87,6 @@ class StudyEditorPort(Protocol):
 
 @runtime_checkable
 class ImplierPort(Protocol):
-    async def imply(
-        self, lines: Sequence[tuple[str, Sequence[str]]], period: Period, *, spending: Spending
-    ) -> Implied:
-        """이 호의 문장(글, 출처)만을 사실로 쓴 시사점 후보."""
+    async def imply(self, issue: Issue, *, spending: Spending) -> Implied:
+        """이 호에 실린 문장만을 사실로 쓴 시사점 후보. 근거가 모자라면 적게 준다."""
         ...

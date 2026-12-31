@@ -45,6 +45,7 @@ from rra.application.ports.run_store import RunClaim
 from rra.application.ports.task_runner import TaskRunner
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_fit import fitted
+from rra.application.services.periodical_implied import ImpliedBoard, ImpliedView
 from rra.application.services.periodical_studies import SeatView, StudyBoard, StudyRejected
 from rra.domain.models.periodical import (
     ACTIVE_JOB,
@@ -129,6 +130,7 @@ NOT_DRAWN = "그림 한 장을 그리지 못했습니다."
 COST_CAP = "이 호의 글쓰기 비용이 상한({most}달러)에 닿아 더 쓰지 않습니다. 직접 고칠 수 있습니다."
 TOO_LONG = "{n}분이 넘어 멈췄습니다. 저장된 데까지는 남아 있으니 다시 눌러 주십시오."
 NO_STUDIES = "이 모양의 호에는 연구 칸이 없습니다."
+NO_IMPLIED = "이 모양의 호에는 시사점 쪽이 없습니다."
 STUDY_NOT_FIT = "연구 칸을 넣어 쪽을 넘쳤을 수 있습니다. 미리보기에서 확인해 주십시오."
 ASKS_AI: tuple[JobKind, ...] = (
     *("find", "plan", "write", "topics", "compare"),
@@ -241,6 +243,7 @@ class PeriodicalDesk:
         new_token: NewToken,
         comparer: PeriodicalComparer | None = None,
         studies: StudyBoard | None = None,
+        implied: ImpliedBoard | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -256,7 +259,7 @@ class PeriodicalDesk:
         self._runner = runner
         self._new_token = new_token
         self._comparer = comparer if settings.compare.enabled else None
-        self._studies = studies
+        self._studies, self._implied = studies, implied
         self._claims: dict[str, RunClaim] = {}
 
     # ── 읽기 ─────────────────────────────────────────────
@@ -745,6 +748,33 @@ class PeriodicalDesk:
         with self._claimed(issue_id):
             return self._board(issue).pick_first(issue)
 
+    def _meaning(self, issue: Issue) -> ImpliedBoard:
+        if self._implied is None or not fields.by_ai(issue):
+            raise PeriodicalRejected(NO_IMPLIED, "layout")
+        return self._implied
+
+    def implied(self, issue: Issue) -> ImpliedView | None:
+        """시사점 후보 — 담당자만 본다. 주간이거나 아직 찾지 않았으면 None."""
+        return self._meaning(issue).view(issue)
+
+    def pick_implied(
+        self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str]
+    ) -> Issue:
+        """담당자가 고른 시사점을 쪽에 넣는다. 하나씩 확인해야 확정할 수 있다."""
+        issue = self._for_person(issue_id, base_version)
+        try:
+            content = self._meaning(issue).picked(issue, picks)
+        except StudyRejected as e:
+            raise PeriodicalRejected(str(e), e.code) from None
+        return self._save(issue, owner, content=content)
+
+    def pick_first_implied(self, owner: str, issue_id: str) -> int:
+        """규칙의 맨 앞 시사점 — 시험 도구에서만 부른다. 넣은 수(모자라면 0)."""
+        issue = self._editable(issue_id)
+        if picks := self._meaning(issue).first(issue):
+            self.pick_implied(owner, issue_id, base_version=issue.version, picks=picks)
+        return len(picks)
+
     # ── 확정 ─────────────────────────────────────────────
     def advice(self, issue: Issue) -> list[str]:
         """막지 않고 알리는 것 — 글을 보아 아는 것에, 달라진 재료와 견주기가 꺼진 것을 더한다."""
@@ -872,10 +902,12 @@ class PeriodicalDesk:
                 raise PeriodicalRejected(
                     HAND_WRITTEN if monthly else f"{HAND_WRITTEN} {LINES_STAY}", "hand_written"
                 )
-        if step.kind in ("studies", "study_text"):
+        if step.kind in ("studies", "study_text", "implied"):
             board = self._board(issue)
             try:
-                if step.kind == "studies":
+                if step.kind == "implied":
+                    self._meaning(issue).ready(issue)
+                elif step.kind == "studies":
                     board.ready(issue, step.slot, step.query, step.replace)
                 else:
                     board.ready_to_tell(issue, step.slot)
@@ -1004,6 +1036,7 @@ class PeriodicalDesk:
             "compare": self._compare,
             "studies": self._find_studies,
             "study_text": self._tell_studies,
+            "implied": self._find_implied,
         }
         status: JobStatus = "failed"
         message = FAILED
@@ -1618,6 +1651,12 @@ class PeriodicalDesk:
         board.mark_told(saved)
         run.notices += self.advice(saved)
         return "고른 연구의 글을 넣었습니다."
+
+    async def _find_implied(self, _owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        run.note(message="이 호의 문장을 묶어 시사점을 찾고 있습니다.")
+        message, told = await self._meaning(issue).find(issue, spending=run.spending)
+        run.notices += told
+        return message
 
     # ── 표지 ─────────────────────────────────────────────
     async def _topics(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:

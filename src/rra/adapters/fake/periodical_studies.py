@@ -7,18 +7,20 @@ from datetime import timedelta
 
 from rra.application.ports.periodical_studies import Place, Told
 from rra.application.ports.periodical_writer import Spending
-from rra.domain.models.periodical import Fit, Period, SourceDate, Study
+from rra.domain.models.periodical import Fit, Issue, Period, SourceDate, Study
 from rra.domain.models.periodical_content import Research, Sentence
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_studies import (
     Candidate,
     FoundStudy,
+    Implied,
     Seat,
     SeatFailure,
     Span,
     StudyFind,
     StudyQuery,
 )
+from rra.domain.rules import periodical_implied as implied_rules
 from rra.domain.rules import periodical_seats as rules
 
 # (종류, 어디, 기관, 제목, 초록)
@@ -151,3 +153,33 @@ class FakeStudyEditor:
             title = Sentence(text="지어낸 연구 한 건", sources=[item.id], by="ai")
             rows.append((item, title, said))
         return Told(Research(topic=topic, entries=list(rules.entries(rows))), [r[0] for r in rows])
+
+
+class FakeImplier:
+    """`ImplierPort` 의 가짜 — 이 호의 문장을 앞에서부터 둘씩 묶는다."""
+
+    def __init__(self, cfg: PeriodicalSettings):
+        self._cfg = cfg
+
+    _pay = FakeStudyEditor._pay
+    _cost = 0.01
+
+    async def imply(self, issue: Issue, *, spending: Spending) -> Implied:
+        self._pay(spending)
+        rows, left = [], dict(implied_rules.lines(issue.content))
+        while left and len(rows) < self._cfg.studies.implied:
+            first = next(iter(left))
+            line = left.pop(first)
+            other = next((k for k, x in left.items() if not {*x.sources} & {*line.sources}), "")
+            if not other:
+                continue
+            left.pop(other)
+            said = {
+                "title": "지어낸 시사점의 제목이다",
+                "facts": [{"id": first, "label": "국내"}, {"id": other, "label": "해외"}],
+                "reading": "두 가상 소식을 묶어 본 첫 문장이다. 이어지는 둘째 문장이다.",
+                "reason": "지어낸 까닭",
+            }
+            known = implied_rules.lines(issue.content)
+            rows.append(implied_rules.row_from(said, known, len(rows) + 1))
+        return Implied(lead="지어낸 앞말이다.", point="지어낸 이달의 한 문장이다.", rows=rows)

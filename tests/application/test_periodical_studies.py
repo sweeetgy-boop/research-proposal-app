@@ -4,11 +4,12 @@ import json
 
 import pytest
 
-from rra.adapters.fake.periodical_studies import FakeStudyEditor, FakeStudySource
+from rra.adapters.fake.periodical_studies import FakeImplier, FakeStudyEditor, FakeStudySource
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
 from rra.application.ports.periodical_studies import Place
 from rra.application.ports.periodical_writer import CostCapReached, Spending
 from rra.application.services.periodical_desk import PeriodicalRejected, Step
+from rra.application.services.periodical_implied import ImpliedBoard
 from rra.application.services.periodical_studies import StudyBoard, words_of
 from rra.application.usecases.find_studies import StudyEditor, StudyVoices
 from rra.domain.models.periodical import Fit, SourceDate, Study
@@ -21,16 +22,19 @@ from tests import periodicals as T
 from tests.application.test_periodical_field_pages import DAY, studied, written
 
 
-def desk(cfg: PeriodicalSettings | None = None, editor=None, **update):
+def desk(cfg: PeriodicalSettings | None = None, editor=None, implier=None, **update):
     cfg = cfg or studied()
     store = MemoryPeriodicalStore()
+    implied = ImpliedBoard(
+        store=store, implier=implier or FakeImplier(cfg), clock=lambda: "2027-02-01T00:00:00+00:00"
+    )
     board = StudyBoard(
         store=store,
         editor=editor or FakeStudyEditor(cfg),
         settings=cfg,
         clock=lambda: "2027-02-01T00:00:00+00:00",
     )
-    return T.desk(settings=cfg, store=store, studies=board, **update)
+    return T.desk(settings=cfg, store=store, studies=board, implied=implied, **update)
 
 
 async def do(d, issue_id, kind, **more):

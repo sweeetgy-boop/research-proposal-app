@@ -346,6 +346,8 @@ class StudySettings(_Config):
     abstract_chars: int = Field(default=2500, ge=300, le=8000)  # AI 에게 보이는 초록
     title_chars: int = Field(default=24, ge=10, le=60)
     body_chars: int = Field(default=120, ge=40, le=400)
+    implied_title_chars: int = Field(default=30, ge=10, le=60)
+    implied_reading_chars: int = Field(default=90, ge=40, le=200)
     implied: int = Field(default=5, ge=2, le=8)  # 시사점 후보
 
 

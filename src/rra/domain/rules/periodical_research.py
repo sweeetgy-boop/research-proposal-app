@@ -219,6 +219,11 @@ def misfits(content: Content, issue: Issue) -> Iterator[tuple[str, str]]:
                 yield at, NEW_NUMBER.format(found=", ".join(wrong))
 
 
+def preaches(text: str) -> bool:
+    """할 일·과제·평가를 말하는가 — AI 의 시사점 후보에 쓴다. 사람의 글은 `_DUTY` 만 막는다."""
+    return bool(_DUTY.search(text) or _OPINION.search(text))
+
+
 def without_grouping(text: str) -> str:
     return _ONE_TWO.sub("", text)
 

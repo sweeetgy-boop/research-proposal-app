@@ -19,6 +19,7 @@
 - PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals · /compared
 - GET · PUT /v1/periodicals/{id}/studies            연구 칸의 후보 · 고르기(빈 것은 칸을 뺀다)
 - POST /v1/periodicals/{id}/ai/studies|study-text    후보 찾기(검색어를 고쳐서도) · 고른 것의 글
+- POST /v1/periodicals/{id}/ai/implied · PUT …/implied  월간의 시사점 후보 찾기 · 두세 개 고르기
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
 
@@ -49,9 +50,11 @@ from rra.application.services.periodical_desk import (
     CannotFix,
     CoverChange,
     PeriodicalBusy,
+    PeriodicalDesk,
     PeriodicalRejected,
     Step,
 )
+from rra.application.services.periodical_implied import ImpliedView
 from rra.application.services.periodical_studies import SeatView, words_of
 from rra.domain.models.periodical import (
     DEFAULT_COVER,
@@ -223,6 +226,10 @@ class PeriodicalStudiesIn(_In):
     ko: list[Word] = Field(default_factory=list, max_length=4)
     en: list[Word] = Field(default_factory=list, max_length=4)
     replace: bool = False
+
+
+class PeriodicalImpliedIn(_Versioned):
+    picks: list[Annotated[str, Field(pattern=r"^i[1-9]$")]] = Field(max_length=3)
 
 
 class PeriodicalStudyTextIn(_In):
@@ -410,6 +417,37 @@ def _seat(view: SeatView) -> dict[str, Any]:
         "candidates": rows,
         "picks": seat.picks,
         "chosen": seat.chosen,
+    }
+
+
+def _implied(view: ImpliedView | None) -> dict[str, Any] | None:
+    """시사점 후보 — 사실은 이 호의 문장 그대로다."""
+    if view is None:
+        return None
+    rows = []
+    for c in view.found.rows:
+        usable, notes = view.notes.get(c.row.id, (False, ()))
+        facts = [{"label": f.label, **f.text.model_dump(include={"text", "sources"})}
+                 for f in c.row.facts]  # fmt: skip
+        own = c.row.model_dump(include={"id", "title", "reading"})
+        rows.append(
+            {
+                **own,
+                "facts": facts,
+                "reason": c.reason,
+                "usable": usable,
+                "notes": list(notes),
+                "picked": c.row.id in view.picked,
+            }
+        )
+    return {"lead": view.found.lead, "point": view.found.point, "rows": rows}
+
+
+def _studies(desk: PeriodicalDesk, issue: Issue) -> dict[str, Any]:
+    return {
+        "seats": [_seat(r) for r in desk.seats(issue)],
+        "implied": _implied(desk.implied(issue)),
+        "trust": "untrusted",
     }
 
 
@@ -680,8 +718,7 @@ def register(app, ctx) -> None:
     async def periodical_studies(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         maker(request)
         with told():
-            rows = desk.seats(desk.get(issue_id))
-        return ctx.clean_data({"seats": [_seat(r) for r in rows], "trust": "untrusted"})
+            return ctx.clean_data(_studies(desk, desk.get(issue_id)))
 
     @only("PUT", f"{base}/{{issue_id}}/studies")
     async def periodical_pick_studies(
@@ -689,8 +726,22 @@ def register(app, ctx) -> None:
     ) -> dict[str, Any]:
         maker(request)
         with told():
-            rows = desk.seats(desk.pick_studies(issue_id, body.slot, body.picks))
-        return ctx.clean_data({"seats": [_seat(r) for r in rows], "trust": "untrusted"})
+            issue = desk.pick_studies(issue_id, body.slot, body.picks)
+            return ctx.clean_data(_studies(desk, issue))
+
+    @only("POST", f"{base}/{{issue_id}}/ai/implied", status_code=202)
+    async def periodical_find_implied(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("implied"))
+
+    @only("PUT", f"{base}/{{issue_id}}/implied")
+    async def periodical_pick_implied(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalImpliedIn
+    ) -> dict[str, Any]:
+        who = maker(request)
+        with told():
+            return view(
+                desk.pick_implied(who, issue_id, base_version=body.base_version, picks=body.picks)
+            )
 
     @only("POST", f"{base}/{{issue_id}}/ai/studies", status_code=202)
     async def periodical_find_studies(

@@ -327,10 +327,20 @@ def body_for(tail: str) -> dict:
         "/proposals": {"slot": "lead.meaning", "checked": True},
         "/notify": {"on": True},
         "/compared": {"keys": ["0" * 16], "checked": True},
+        "/implied": {"picks": ["i1", "i2"]},
         "/studies": {"slot": "lead.research", "picks": []},
     }
     plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
-    plain = (*plain, "/stop", "/check", "/notify", "/studies", "/ai/studies", "/ai/study-text")
+    plain = (
+        *plain,
+        "/stop",
+        "/check",
+        "/notify",
+        "/studies",
+        "/ai/studies",
+        "/ai/study-text",
+        "/ai/implied",
+    )
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -339,7 +349,7 @@ async def test_every_write_is_refused_to_everyone_but_the_admin(app, login):
     async with client_for(app) as c, client_for(app) as anon:
         g = await login(c)
         found = writes(app)
-        assert len(found) == 31
+        assert len(found) == 33
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -361,7 +371,7 @@ def test_calls_that_ask_ai_are_under_ai(app):
     under = {p.rsplit("/ai/")[1] for _, p in writes(app) if "/ai/" in p}
     assert under == {
         *("find", "plan", "write", "topics", "cover", "items", "compare"),
-        *("studies", "study-text"),
+        *("studies", "study-text", "implied"),
     }
 
 
@@ -716,3 +726,28 @@ async def test_studies_are_found_picked_and_written(tmp_path):
                      reader.put(f"{url}/studies", headers=hs, json=body)):  # fmt: skip
             assert (await call).status_code == 403
         assert (await reader.get(url)).status_code == 404  # 확정 전에는 없는 호와 같다
+
+
+async def test_implications_are_found_and_picked_but_not_confirmed(tmp_path):
+    own = make_settings(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
+    path = tmp_path / "config" / "periodicals.yaml"
+    path.write_text(path.read_text("utf-8").replace("  # research: true", "  research: true"))
+    app = build_api(own, sse_poll_sec=0.01, today=lambda: TODAY)
+    async with client_for(app) as c:
+        one = await made(c, AUTH, "monthly")
+        url = f"{BASE}/{one['id']}"
+        assert ok(await c.get(f"{url}/studies", headers=AUTH))["implied"] is None
+        ok(await c.post(f"{url}/ai/implied", headers=AUTH), 202)
+        now = await waited(c, AUTH, one["id"])
+        found = ok(await c.get(f"{url}/studies", headers=AUTH))["implied"]
+        row = found["rows"][0]
+        assert len(row["facts"]) == 2 and row["usable"] and not row["picked"]
+        picks = [r["id"] for r in found["rows"][:3]]
+        body = {"base_version": now["version"], "picks": picks}
+        now = ok(await c.put(f"{url}/implied", headers=AUTH, json=body))
+        rows = now["content"]["implications"]["rows"]
+        assert len(rows) == 3 and not any(r["checked"] for r in rows)
+        r = await c.put(f"{url}/implied", headers=AUTH, json=body)  # 앞 화면의 버전
+        assert r.status_code == 409
+        found = ok(await c.get(f"{url}/studies", headers=AUTH))["implied"]
+        assert [r["id"] for r in found["rows"] if r["picked"]] == picks

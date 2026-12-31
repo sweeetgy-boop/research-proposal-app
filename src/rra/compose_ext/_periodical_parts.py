@@ -53,6 +53,23 @@ def studies(parts, cfg, store, sources, writer):
     return StudyBoard(store=store, editor=editor, settings=cfg, clock=parts.clock)
 
 
+def implied(parts, cfg, store, writer):
+    """ImpliedBoard — 월간의 시사점 후보 (ADR 0152). 그 모양을 쓰지 않으면 None."""
+    if not (cfg.field_pages.enabled and cfg.field_pages.research):
+        return None
+    from rra.application.services.periodical_implied import ImpliedBoard
+
+    if parts.fake:
+        from rra.adapters.fake.periodical_studies import FakeImplier
+
+        maker = FakeImplier(cfg)
+    else:
+        from rra.compose_ext import _periodical_ai
+
+        maker = _periodical_ai.implied(parts, cfg, writer)
+    return ImpliedBoard(store=store, implier=maker, clock=parts.clock)
+
+
 def comparer(parts, cfg):
     """PeriodicalComparer — 쓴 글을 자료와 견준다. 꺼져 있으면 None."""
     if not cfg.compare.enabled:

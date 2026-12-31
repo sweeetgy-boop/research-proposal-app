@@ -48,6 +48,7 @@ def build(parts):
         new_token=parts.new_token,
         comparer=outer.comparer(parts, cfg),
         studies=outer.studies(parts, cfg, store, sources, writer),
+        implied=outer.implied(parts, cfg, store, writer),
     )
 
 

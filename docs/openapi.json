@@ -8214,6 +8214,100 @@
         }
       }
     },
+    "/v1/periodicals/{issue_id}/ai/implied": {
+      "post": {
+        "summary": "Periodical Find Implied",
+        "operationId": "periodical_find_implied_v1_periodicals__issue_id__ai_implied_post",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Find Implied V1 Periodicals  Issue Id  Ai Implied Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/periodicals/{issue_id}/implied": {
+      "put": {
+        "summary": "Periodical Pick Implied",
+        "operationId": "periodical_pick_implied_v1_periodicals__issue_id__implied_put",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:weekly-\\d{8}|monthly-\\d{6})$",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodicalImpliedIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Periodical Pick Implied V1 Periodicals  Issue Id  Implied Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/periodicals/{issue_id}/ai/studies": {
       "post": {
         "summary": "Periodical Find Studies",
@@ -15459,6 +15553,32 @@
         "additionalProperties": false,
         "type": "object",
         "title": "PeriodicalFindIn"
+      },
+      "PeriodicalImpliedIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 1.0,
+            "title": "Base Version"
+          },
+          "picks": {
+            "items": {
+              "type": "string",
+              "pattern": "^i[1-9]$"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Picks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "picks"
+        ],
+        "title": "PeriodicalImpliedIn"
       },
       "PeriodicalKeepIn": {
         "properties": {

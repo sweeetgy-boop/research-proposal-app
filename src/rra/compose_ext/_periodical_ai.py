@@ -54,6 +54,14 @@ def studies(parts, cfg, sources, writer):
     return StudyEditor(sources, voices, writer.ask, cfg)
 
 
+def implied(parts, cfg, writer):
+    """ImplierPort — 묻는 길은 글쓰기의 것을 함께 쓴다."""
+    from rra.application.usecases.imply_meaning import ImplyMeaning
+
+    llm = parts.ask("periodical_write").argon
+    return ImplyMeaning(llm, parts.prompts.named("periodical_implied"), writer.ask, cfg)
+
+
 def painter(parts, cfg):
     """CoverPainterPort 또는 None(키나 설정이 없다)."""
     from rra.composition import build_cover_painter

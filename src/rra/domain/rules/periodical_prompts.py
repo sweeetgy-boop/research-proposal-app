@@ -65,6 +65,18 @@ def study_list(rows: Sequence[tuple[str, NewsItem, str]], chars: int) -> str:
     return "\n\n".join(out)
 
 
+def said_list(rows: Mapping[str, tuple[str, Sequence[str]]], items: Mapping[str, NewsItem]) -> str:
+    """이 호에 실린 문장 — 번호, 글, 그 출처의 매체."""
+
+    def outlets(sources: Sequence[str]) -> str:
+        return ", ".join(dict.fromkeys(items[i].outlet for i in sources if i in items))
+
+    return "\n".join(
+        escape_untrusted(f"{code} ({outlets(sources)}) {text}")
+        for code, (text, sources) in rows.items()
+    )
+
+
 def fact_code(item: str, n: int) -> str:
     return f"{item}.f{n}"
 

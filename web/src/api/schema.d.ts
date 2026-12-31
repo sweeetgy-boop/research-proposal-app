@@ -3036,6 +3036,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/periodicals/{issue_id}/ai/implied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Periodical Find Implied */
+        post: operations["periodical_find_implied_v1_periodicals__issue_id__ai_implied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/periodicals/{issue_id}/implied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Periodical Pick Implied */
+        put: operations["periodical_pick_implied_v1_periodicals__issue_id__implied_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/periodicals/{issue_id}/ai/studies": {
         parameters: {
             query?: never;
@@ -5919,6 +5953,13 @@ export interface components {
              * @default false
              */
             more?: boolean;
+        };
+        /** PeriodicalImpliedIn */
+        PeriodicalImpliedIn: {
+            /** Base Version */
+            base_version: number;
+            /** Picks */
+            picks: string[];
         };
         /** PeriodicalKeepIn */
         PeriodicalKeepIn: {
@@ -14120,6 +14161,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PeriodicalStudyPicksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_find_implied_v1_periodicals__issue_id__ai_implied_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    periodical_pick_implied_v1_periodicals__issue_id__implied_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodicalImpliedIn"];
             };
         };
         responses: {

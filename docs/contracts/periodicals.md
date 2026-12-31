@@ -82,6 +82,8 @@
 | `POST /{id}/ai/studies` | `{slot?, topic?, ko?, en?, replace?}` 202. 비면 아직 찾지 않은 자리 모두. 검색어를 주려면 `slot` 도 준다(422 `no_slot`). 이미 고른 것은 남는다 |
 | `PUT /{id}/studies` | `{slot, picks}` — 월간은 해외·국내 2건씩, 주간은 3건까지. 한 건만은 422 `picks`. 빈 목록은 그 칸을 뺀다는 뜻 |
 | `POST /{id}/ai/study-text` | `{slot?, replace?}` 202. 고른 것의 글을 호에 넣는다. 고른 것이 없으면 422 `no_picks` |
+| `POST /{id}/ai/implied` | 월간만(주간 422 `kind`). 202. 이 호의 문장을 둘씩 묶은 시사점 후보. `GET /{id}/studies` 의 `implied {lead, point, rows}` 로 나온다(찾기 전에는 null) |
+| `PUT /{id}/implied` | `{base_version, picks}` — 두세 개. 호의 `content.implications` 에 확인 전으로 들어간다. 확인은 `PUT /{id}/proposals` |
 
 ## 월간의 흐름
 1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.
