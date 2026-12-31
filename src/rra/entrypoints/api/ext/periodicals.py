@@ -10,6 +10,7 @@
 
 만들기 — 관리자만. 값이 틀려도 403 이 먼저다(`gated`). AI·검색·그림을 부르는 것은 `/ai/`
 아래이고 202 로 바로 돌아온다
+- GET  /v1/periodicals/costs                        호마다 든 AI 비용과 이번 달 합계
 - GET  /v1/periodicals/periods?kind=                끝난 기간
 - POST /v1/periodicals `{kind, day}`
 - POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover|compare
@@ -66,6 +67,8 @@ from rra.domain.models.periodical import (
     WeekChoice,
 )
 from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules import periodical_costs as costs
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
@@ -350,6 +353,8 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
             "unpriced_pictures": unpriced,
             "text_usd": issue.text_cost_usd,
             "unpriced_calls": issue.unpriced_calls,
+            "total_usd": desk.cost(issue).usd,
+            "notice": desk.cost_notice(issue),
         },
         "content": issue.content.model_dump(mode="json") if issue.content else None,
         "slots": slots,
@@ -456,6 +461,39 @@ def _studies(desk: PeriodicalDesk, issue: Issue) -> dict[str, Any]:
         "seats": [_seat(r) for r in desk.seats(issue)],
         "implied": _implied(desk.implied(issue)),
         "trust": "untrusted",
+    }
+
+
+def _costs(
+    board: costs.CostBoard, broken: int, have: set[str], cfg: PeriodicalSettings
+) -> dict[str, Any]:
+    """호 번호와 금액뿐이다 — 글과 사람은 없다."""
+    return {
+        "month": f"{board.month.year}년 {board.month.month}월",
+        "month_usd": board.month_usd,
+        "month_unpriced": board.month_unpriced,
+        "before_usd": board.before,
+        "before_note": costs.BEFORE_NOTE if board.before else "",
+        "unread": broken,
+        "cap_usd": cfg.schedule.max_cost_usd,
+        "notice_usd": cfg.schedule.notice_cost_usd,
+        "issues": [
+            {
+                "issue": r.issue,
+                "exists": r.issue in have,  # 자료가 없어 없앤 빈 호의 비용도 남는다
+                "kind_label": periods.KIND_LABELS[periods.period_of_id(r.issue).kind],
+                "label": periods.label(periods.period_of_id(r.issue)),
+                "usd": r.usd,
+                "before_usd": r.before,
+                "unpriced": r.unpriced,
+                "high": bool(costs.notice(r, cfg)),
+                "by_kind": [
+                    {"label": costs.KIND_LABELS.get(kind, "그 밖"), "usd": usd}
+                    for kind, usd in r.by_kind
+                ],
+            }
+            for r in board.rows
+        ],
     }
 
 
@@ -588,6 +626,12 @@ def register(app, ctx) -> None:
                 for p, exists in rows
             ]
         }
+
+    @only("GET", f"{base}/costs")
+    async def periodical_costs() -> dict[str, Any]:
+        with told():
+            board, broken = desk.cost_board()
+            return _costs(board, broken, set(desk.store.ids()), desk.settings)
 
     @app.get(base)
     async def periodical_list(request: Request) -> dict[str, Any]:
@@ -802,7 +846,9 @@ def register(app, ctx) -> None:
     async def periodical_progress(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         maker(request)
         with told():
-            return {"version": desk.get(issue_id).version, "job": _job(desk.progress(issue_id))}
+            job = _job(desk.progress(issue_id))
+            issue = desk.get(issue_id)
+        return {"version": issue.version, "job": job, "cost_notice": desk.cost_notice(issue)}
 
     @only("POST", f"{base}/{{issue_id}}/stop")
     async def periodical_stop(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:

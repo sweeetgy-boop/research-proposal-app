@@ -20,6 +20,7 @@ def build(parts, *, store=None, printing=None):
         return None
     from rra.adapters import system
     from rra.application.services.periodical_desk import PeriodicalDesk
+    from rra.application.services.periodical_records import PeriodicalRecords
     from rra.compose_ext import _periodical_parts as outer
 
     folder = Path(parts.settings.config_dir)
@@ -47,10 +48,21 @@ def build(parts, *, store=None, printing=None):
         clock=parts.clock,
         today=system.korea_today,  # 기간이 끝났는지는 한국 날짜로 본다
         new_token=parts.new_token,
+        records=PeriodicalRecords(_records(store), parts.clock),
         comparer=outer.comparer(parts, cfg),
         studies=outer.studies(parts, cfg, store, sources, writer),
         implied=outer.implied(parts, cfg, store, writer),
     )
+
+
+def _records(store):
+    """비용과 AI 가 쓴 글의 기록 — 호의 파일과 같은 자리에 둔다."""
+    from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+    from rra.adapters.periodicals.records import FilePeriodicalRecords, MemoryPeriodicalRecords
+
+    if isinstance(store, MemoryPeriodicalStore):
+        return MemoryPeriodicalRecords()
+    return FilePeriodicalRecords(store.root)
 
 
 def _store(parts):

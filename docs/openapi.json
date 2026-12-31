@@ -7525,6 +7525,26 @@
         }
       }
     },
+    "/v1/periodicals/costs": {
+      "get": {
+        "summary": "Periodical Costs",
+        "operationId": "periodical_costs_v1_periodicals_costs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Periodical Costs V1 Periodicals Costs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/periodicals": {
       "get": {
         "summary": "Periodical List",

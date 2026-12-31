@@ -4,6 +4,7 @@
 import * as React from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isApiError, rawRequest, request } from "@/api/client";
+import { useSessionEpoch } from "@/features/notifications/sessionTag";
 import { filenameFromDisposition } from "@/api/endpoints-format";
 import type { components } from "./schema";
 
@@ -182,7 +183,7 @@ export type MakeIssue = Head & {
   /** 제목이 AI 의 첫 후보 그대로다 — 담당자가 고르거나 고쳐 써야 확정된다 */
   cover_suggested: boolean;
   pictures_left: number;
-  cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
+  cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number; total_usd: number; notice: string };
   content: Content | null;
   slots: Record<string, string>;
   /** 이어 쓸 묶음 — 글이 없거나 심층 주제가 바뀐 것 */
@@ -223,11 +224,30 @@ export const issueKeys = {
   about: ["periodicals", "about"] as const,
   schedule: ["periodicals", "schedule"] as const,
   list: ["periodicals", "list"] as const,
+  /** 끝의 꼬리표는 로그인마다 달라진다 — 같은 탭의 다음 사람에게 보이지 않게 */
+  costs: (epoch: number) => ["periodicals", "costs", epoch] as const,
   periods: (kind: Kind) => ["periodicals", "periods", kind] as const,
   one: (id: string, edition: number | null) => ["periodicals", "one", id, edition ?? 0] as const,
   studies: (id: string) => ["periodicals", "studies", id] as const,
   progress: (id: string) => ["periodicals", "progress", id] as const,
 };
+
+export interface Costs {
+  month: string;
+  month_usd: number;
+  month_unpriced: number;
+  before_usd: number;
+  before_note: string;
+  /** 읽지 못한 기록의 줄 수 */
+  unread: number;
+  cap_usd: number;
+  notice_usd: number;
+  issues: { issue: string; exists: boolean; kind_label: string; label: string; usd: number; before_usd: number; unpriced: number; high: boolean; by_kind: { label: string; usd: number }[] }[];
+}
+export function useCosts() {
+  const epoch = useSessionEpoch();
+  return useQuery({ queryKey: issueKeys.costs(epoch), queryFn: () => request<Costs>(`${V}/costs`), staleTime: 0, retry: false });
+}
 
 export const useAbout = () => useQuery({ queryKey: issueKeys.about, queryFn: () => request<About | ReadAbout>(`${V}/about`), staleTime: 60_000 });
 export const useIssues = () => useQuery({ queryKey: issueKeys.list, queryFn: () => request<{ issues: (Row | BrokenRow)[] }>(V), staleTime: 0, select: (d) => d.issues });
@@ -241,11 +261,13 @@ export const isActive = (job: Job | null | undefined): boolean => !!job && ACTIV
 interface Progress {
   version?: number;
   job: Job | null;
+  /** 든 비용이 많으면 서버가 주는 한 줄 */
+  cost_notice?: string;
 }
 export const POLL_MS = 2_000;
 
 /** 일이 도는 동안만 2초마다. 저장 번호가 오르거나 일이 끝나면 호를 새로 읽는다 */
-export function useProgress(issue: MakeIssue): Job | null {
+export function useProgress(issue: MakeIssue): { job: Job | null; costNotice: string } {
   const qc = useQueryClient();
   const { id, version } = issue;
   const q = useQuery({
@@ -263,7 +285,8 @@ export function useProgress(issue: MakeIssue): Job | null {
     if (newest > version || ended) void qc.invalidateQueries({ queryKey: issueKeys.one(id, null) });
     if (ended) void qc.invalidateQueries({ queryKey: issueKeys.studies(id) });
   }, [qc, id, newest, version, running]);
-  return q.data ? q.data.job : issue.job;
+  // 일이 도는 동안에는 이쪽이, 끝난 뒤에는 새로 읽은 호가 가장 새것이다
+  return { job: q.data ? q.data.job : issue.job, costNotice: (running && q.data?.cost_notice) || issue.cost.notice };
 }
 
 function refresh(qc: QueryClient, id: string) {

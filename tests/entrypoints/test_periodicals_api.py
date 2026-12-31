@@ -787,3 +787,39 @@ async def test_implications_are_found_and_picked_but_not_confirmed(tmp_path):
         assert r.status_code == 409
         found = ok(await c.get(f"{url}/studies", headers=AUTH))["implied"]
         assert [r["id"] for r in found["rows"] if r["picked"]] == picks
+
+
+# ── 비용 (ADR 0153) ──────────────────────────────────────
+@SHAPES
+async def test_the_admin_sees_what_each_issue_cost_and_this_month(tmp_path, new):
+    app = app_with(tmp_path, in_shape(new), (r"notice_cost_usd: [\d.]+", "notice_cost_usd: 0.01"))
+    async with client_for(app) as c:
+        assert ok(await c.get(f"{BASE}/costs", headers=AUTH))["issues"] == []
+        h = await admin(c)
+        one = await made(c, h)
+        assert one["cost"]["total_usd"] > 0.01
+        assert "0.01달러를 넘었습니다" in one["cost"]["notice"]
+        told = ok(await c.get(f"{BASE}/{one['id']}/progress", headers=h))
+        assert told["cost_notice"] == one["cost"]["notice"]
+        got = ok(await c.get(f"{BASE}/costs", headers=h))
+        [row] = got["issues"]
+        assert (row["issue"], row["usd"], row["high"]) == (
+            one["id"],
+            one["cost"]["total_usd"],
+            True,
+        )
+        assert row["usd"] == pytest.approx(sum(k["usd"] for k in row["by_kind"]))
+        assert (got["before_usd"], got["before_note"], got["unread"]) == (0, "", 0)
+        assert got["month_usd"] in (0, row["usd"])  # 앱의 시계는 진짜, 오늘은 시험의 것이다
+        assert set(row) == {
+            *("issue", "exists", "kind_label", "label", "usd", "before_usd"),
+            *("unpriced", "high", "by_kind"),
+        }
+
+
+@pytest.mark.parametrize("login", [staff, guest])
+async def test_costs_are_for_the_admin_only(app, login):
+    async with client_for(app) as c, client_for(app) as anon:
+        await login(c)
+        assert (await c.get(f"{BASE}/costs")).status_code == 403
+        assert (await anon.get(f"{BASE}/costs")).status_code == 401

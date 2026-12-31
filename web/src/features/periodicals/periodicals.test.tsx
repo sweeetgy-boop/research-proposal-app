@@ -10,6 +10,7 @@ import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from 
 import { Act } from "./Act";
 import { SAVE_MS, type About, type Content, type LaneResult, type Week } from "./api";
 import IssueList from "./IssueList";
+import CostsTab from "./CostsTab";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
 import { laneLine, merge, pictureOffer, placeOf, titleLimit, toConfirm, valueOf, webLink, weekLine, withText } from "./model";
@@ -347,6 +348,27 @@ describe("useDraft", () => {
 });
 
 /** 만드는 화면 — 확정·확인·직접 넣기의 막음과 말 */
+describe("AI 비용", () => {
+  const data = {
+    month: "2031년 3월", month_usd: 1.25, month_unpriced: 1, before_usd: 3, before_note: "언제 썼는지 알 수 없어 넣지 않았습니다.", unread: 2, cap_usd: 10, notice_usd: 5,
+    issues: [
+      { issue: "weekly-20310310", exists: true, kind_label: "주간", label: "2031년 3월 2주", usd: 6.5, before_usd: 3, unpriced: 0, high: true, by_kind: [{ label: "글과 도해", usd: 3.5 }] },
+      { issue: "weekly-20310303", exists: false, kind_label: "주간", label: "2031년 3월 1주", usd: 0.01, before_usd: 0, unpriced: 0, high: false, by_kind: [] },
+    ],
+  };
+  it("이번 달 합계와 기록 전 비용을 나눠 보이고, 호마다 어디에 썼는지 적는다", async () => {
+    mockFetch({ "/v1/periodicals/costs": data } as Parameters<typeof mockFetch>[0]);
+    renderWithProviders(<CostsTab />, { route: "/admin", path: "/admin" });
+    expect(await screen.findByText("이번 달(2031년 3월) 합계")).toBeInTheDocument();
+    expect(screen.getByText(data.before_note)).toBeInTheDocument();
+    expect(screen.getByText(/2줄을 읽지 못해/)).toBeInTheDocument();
+    const [, first, second] = screen.getAllByRole("row");
+    expect(first).toHaveTextContent("$6.50");
+    expect(first).toHaveTextContent("글과 도해 $3.50 · 기록 전 $3.00");
+    expect(within(second!).queryByRole("link")).toBeNull();
+  });
+});
+
 describe("만드는 화면", () => {
   const sentence = (text: string) => ({ text, sources: ["n1"], by: "ai", bold: [] });
   const weekly = {
@@ -374,7 +396,7 @@ describe("만드는 화면", () => {
     cover_work: { topics: [{ id: "t1", title: "주제", subtitle: "", reason: "", palette: "" }], topic: "t1", title: "옛 제목", subtitle: "", image: "", palette: "", strip: null, images: [], drawn: 0 },
     cover_suggested: false,
     pictures_left: 6,
-    cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
+    cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0, total_usd: 0, notice: "" },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
     to_write: [] as string[],
@@ -863,6 +885,11 @@ describe("만드는 화면", () => {
     fireEvent.change(within(form).getByLabelText("참고할 본문"), { target: { value: "붙여 넣은 본문" } });
     expect(fixButton()).toBeDisabled();
     expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain("붙여 넣은 본문");
+  });
+  it("비용이 많이 든 호는 만드는 화면에 한 줄로 알린다", async () => {
+    await open({ [url]: { ...making, cost: { ...making.cost, total_usd: 6.2, notice: "이 호에 든 AI 비용이 5달러를 넘었습니다." } } });
+    expect(screen.getByTestId("cost-notice")).toHaveTextContent("5달러를 넘었습니다");
+    expect(screen.getByText(/지금까지 든 AI 비용 \$6\.20/)).toBeInTheDocument();
   });
   it("그림은 스스로 다시 그리지 않는다. 장수와 비용은 서버가 알려 줄 때만 적는다", async () => {
     const calls = await open({ [`${url}/ai/cover`]: problem(503, "잠시 안 됩니다.") }, { pictures_per_round: 2, picture_usd: 0.06 });

@@ -14,8 +14,9 @@ from rra.application.services.periodical_desk import PeriodicalRejected, Step
 from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduleBusy, ScheduledDrafts
 from rra.domain.models.notification import Delivery
 from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind, WeekChoice
-from rra.domain.models.periodical_content import DeepArticle, MonthFlow
+from rra.domain.models.periodical_content import DeepArticle, FieldPage, MonthFlow
 from rra.domain.models.periodical_settings import ScheduleSettings, ScheduleSlot
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -30,8 +31,10 @@ from tests.periodicals import (
     desk,
     ready,
     settings,
+    shape,  # noqa: F401
 )
 
+pytestmark = pytest.mark.usefixtures("shape")  # 종전 모양과 새 모양에서 모두
 W, M = "weekly-20270125", "monthly-202701"
 WEDNESDAY = datetime(2027, 2, 3, 5, 30, tzinfo=KST)
 MONDAY = datetime(2027, 2, 1, 5, 30, tzinfo=KST)
@@ -375,8 +378,8 @@ class Meddled(FakePeriodicalWriter):
     def __init__(self, act):
         self.act, self.desk = act, None
 
-    async def summarize(self, items, *, spending):
-        out = await super().summarize(items, spending=spending)
+    async def summarize(self, items, *, spending, fields=()):
+        out = await super().summarize(items, spending=spending, fields=fields)
         self.act(self.desk)
         await asyncio.sleep(0.1)
         return out
@@ -570,23 +573,31 @@ class CapInTheMiddle(FakePeriodicalWriter):
         got = await super().write(request, spending=spending)
         if got.kind == "monthly":
             spending.spent_usd = spending.limit_usd or 1
-            got = got.model_copy(update=self.blank)
+            pages = [FieldPage(field=p.field, label=p.label) for p in got.field_pages]
+            got = got.model_copy(update={**self.blank, "field_pages": pages})
         return got
 
 
-NO_REST = {"deep": DeepArticle(), "flow": MonthFlow(), "insights": [], "proposals": []}
+NO_REST = {
+    **{"deep": DeepArticle(), "flow": MonthFlow()},
+    **{"news": [], "insights": [], "proposals": []},
+}
 
 
 async def test_the_parts_written_before_the_cost_cap_stay_and_the_empty_ones_are_named():
     drafts = await monthly()
-    drafts.desk._writer = CapInTheMiddle(news=[], **NO_REST)
+    drafts.desk._writer = CapInTheMiddle(**NO_REST)
     [found] = await drafts.run()
     assert found.result == "cost_cap"
     issue = drafts.desk.get(M)
     assert issue.content.highlights and not issue.cover.topics
     [note] = drafts.notifier.sent
     [advice] = [a for a in flow.advice(issue, drafts.desk.settings) if "글이 없는 묶음" in a]
-    for name in parts.PARTS[1:]:
+    names = parts.PARTS[1:]
+    if fields.by_ai(issue):  # 새 모양은 분야별 소식·시사점 대신 분야마다 한 묶음이다
+        names = [n for n in parts.names_of(issue.content)[1:] if n in flow.to_write(issue, cfg())]
+        assert len(names) > 4
+    for name in names:
         assert name in note.title and name in advice
     assert parts.GLANCE not in note.title and "비용 상한" in note.title
     assert note.letter == "periodical_unfinished"  # 메일에는 까닭도 묶음도 없다
@@ -594,7 +605,7 @@ async def test_the_parts_written_before_the_cost_cap_stay_and_the_empty_ones_are
 
 async def test_nothing_written_before_the_cost_cap_is_a_plain_stop():
     drafts = await monthly()
-    drafts.desk._writer = CapInTheMiddle(news=[], highlights=[], **NO_REST)
+    drafts.desk._writer = CapInTheMiddle(highlights=[], **NO_REST)
     assert results(await drafts.run()) == [(M, "cost_cap")]
     assert drafts.desk.get(M).content is None
     assert "글이 없는 묶음" not in drafts.notifier.sent[0].title

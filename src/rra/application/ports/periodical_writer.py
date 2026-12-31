@@ -28,12 +28,14 @@ class CostCapReached(WriterFailed):
 
 @dataclass
 class Spending:
-    """일 하나에 든 글쓰기 비용. 구현은 AI 를 부르기 **전에** `check`, 답을 받으면 `add`."""
+    """일 하나에 든 AI 비용. 구현은 AI 를 부르기 **전에** `check`, 답을 받으면 `add`."""
 
     limit_usd: float | None = None
     spent_usd: float = 0
     unpriced: int = 0  # 단가를 몰라 넣지 못한 호출
     estimated: int = 0  # 단가나 사용량을 몰라 넉넉히 어림해 넣은 호출
+    # 돈을 낼 때마다 부른다(None 은 값을 모르는 호출)
+    paid: Callable[[float | None], None] = field(default=lambda _usd: None, repr=False)
 
     @property
     def reached(self) -> bool:
@@ -48,6 +50,7 @@ class Spending:
             self.unpriced += 1
         else:
             self.spent_usd += usd
+        self.paid(usd)
 
 
 @dataclass(frozen=True)

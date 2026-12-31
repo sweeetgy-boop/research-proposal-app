@@ -43,11 +43,13 @@ from rra.adapters.fake.periodicals import (
     FakePeriodicalWriter,
 )
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+from rra.adapters.periodicals.records import MemoryPeriodicalRecords
 from rra.adapters.runs.asyncio_runner import AsyncioTaskRunner
 from rra.adapters.system import new_token, utc_stamp
 from rra.application.ports.periodical_writer import Spending
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_desk import CoverChange, PeriodicalDesk, Step
+from rra.application.services.periodical_records import PeriodicalRecords
 from rra.compose_ext import _periodical_ai, _periodical_parts
 from rra.composition import build_ask, build_prompt_library
 from rra.config_loader import feature_config
@@ -174,6 +176,7 @@ def desk(args: argparse.Namespace, rows: list[dict]) -> tuple[PeriodicalDesk, Ti
         clock=utc_stamp,
         today=lambda: args.day + timedelta(days=80),
         new_token=new_token,
+        records=PeriodicalRecords(MemoryPeriodicalRecords(), utc_stamp),
         comparer=comparer,
     )
     return made, comparer

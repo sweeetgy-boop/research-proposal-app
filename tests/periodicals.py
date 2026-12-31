@@ -19,10 +19,12 @@ from rra.adapters.fake.periodicals import (
     FakePeriodicalWriter,
 )
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+from rra.adapters.periodicals.records import MemoryPeriodicalRecords
 from rra.adapters.runs.asyncio_runner import AsyncioTaskRunner
 from rra.adapters.system import new_token
 from rra.application.services.periodical_desk import CoverChange, PeriodicalDesk, Step
 from rra.application.services.periodical_implied import ImpliedBoard
+from rra.application.services.periodical_records import PeriodicalRecords
 from rra.application.services.periodical_studies import StudyBoard
 from rra.domain.models.periodical import Issue, NewsItem, SourceDate
 from rra.domain.models.periodical_settings import PeriodicalSettings
@@ -104,6 +106,7 @@ def desk(**update) -> PeriodicalDesk:
         "clock": lambda: NOW,
         "today": lambda: date(2027, 2, 1),
         "new_token": new_token,
+        "records": PeriodicalRecords(MemoryPeriodicalRecords(), lambda: NOW),
     }
     parts |= update
     cfg, store = parts["settings"], parts["store"]
@@ -130,11 +133,16 @@ async def ready(d: PeriodicalDesk, kind="weekly", day=date(2027, 1, 5)) -> Issue
         job = await d.do(OWNER, i.id, Step(step))
         assert job.status == "done", job.message
     if fields.by_ai(d.get(i.id)):
+        picked = False
         for step in ("studies", "study_text", *(["implied"] if kind == "monthly" else [])):
+            if step == "study_text" and not picked:
+                continue
             job = await d.do(OWNER, i.id, Step(step))
             assert job.status == "done", job.message
             if step == "studies":
-                assert any(d.pick_first_studies(i.id).values())
+                picked = any(d.pick_first_studies(i.id).values())
+                # 가짜 연구는 어느 호에나 같은 다섯 건이다 — 앞의 호가 실었으면 남는 것이 없다
+                assert picked or len(d.store.ids()) > 1
         if kind == "monthly":
             assert d.pick_first_implied(OWNER, i.id)
     i = d.get(i.id)

@@ -180,7 +180,7 @@ class FilePeriodicalStore(_Root):
                 ):
                     raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
                 (folder / "issue.json").unlink()
-                for name in ("job.json", STUDY_JOB, "studies.json"):
+                for name in ("job.json", STUDY_JOB, "studies.json", "trail.json"):
                     (folder / name).unlink(missing_ok=True)
 
     def _draft_file(self, issue_id: str, version: int) -> Path:

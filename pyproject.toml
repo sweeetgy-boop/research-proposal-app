@@ -608,6 +608,8 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_put", "rra.domain.rules.periodical_research",
                   "rra.domain.rules.periodical_seats", "rra.domain.rules.periodical_implied",
                   "rra.domain.models.periodical_studies",
+                  "rra.domain.models.periodical_records",
+                  "rra.domain.rules.periodical_costs", "rra.domain.rules.periodical_trail",
                   "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
@@ -619,6 +621,8 @@ type = "forbidden"
 source_modules = ["rra.application.services.periodical_desk",
                   "rra.application.services.periodical_studies",
                   "rra.application.services.periodical_implied",
+                  "rra.application.services.periodical_records",
+                  "rra.application.ports.periodical_records",
                   "rra.application.ports.periodical_studies"]
 forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
                      "rra.application.services.project_manager",

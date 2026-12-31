@@ -46,6 +46,7 @@ from rra.application.ports.task_runner import TaskRunner
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_fit import fitted
 from rra.application.services.periodical_implied import ImpliedBoard, ImpliedView
+from rra.application.services.periodical_records import PeriodicalRecords
 from rra.application.services.periodical_studies import SeatView, StudyBoard, StudyRejected
 from rra.domain.models.periodical import (
     ACTIVE_JOB,
@@ -79,6 +80,7 @@ from rra.domain.models.periodical_studies import StudyQuery
 from rra.domain.rules import periodical_changes as changes
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_costs as costs
 from rra.domain.rules import periodical_days as days
 from rra.domain.rules import periodical_field_text as field_text
 from rra.domain.rules import periodical_field_write as writing
@@ -127,15 +129,10 @@ NOT_BY_AI = "분야마다 한 쪽인 호의 글은 아직 AI 가 쓰지 않습�
 PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
 NOT_SUMMARIZED = "일부 자료를 요약하지 못했습니다."
 NOT_DRAWN = "그림 한 장을 그리지 못했습니다."
-COST_CAP = "이 호의 글쓰기 비용이 상한({most}달러)에 닿아 더 쓰지 않습니다. 직접 고칠 수 있습니다."
 TOO_LONG = "{n}분이 넘어 멈췄습니다. 저장된 데까지는 남아 있으니 다시 눌러 주십시오."
 NO_STUDIES = "이 모양의 호에는 연구 칸이 없습니다."
 NO_IMPLIED = "이 모양의 호에는 시사점 쪽이 없습니다."
 STUDY_NOT_FIT = "연구 칸을 넣어 쪽을 넘쳤을 수 있습니다. 미리보기에서 확인해 주십시오."
-ASKS_AI: tuple[JobKind, ...] = (
-    *("find", "plan", "write", "topics", "compare"),
-    *("studies", "study_text", "implied"),
-)
 JOB_ID_BYTES = 8
 NOT_READ = "본문을 다시 읽지 못해 요약과만 견준 소식이 {n}건 있습니다. 확정하기 전에 확인합니다."
 COMPARE_OFF = "자료와 견주기가 꺼져 있습니다."
@@ -241,6 +238,7 @@ class PeriodicalDesk:
         clock: Stamp,
         today: Today,
         new_token: NewToken,
+        records: PeriodicalRecords,
         comparer: PeriodicalComparer | None = None,
         studies: StudyBoard | None = None,
         implied: ImpliedBoard | None = None,
@@ -258,6 +256,7 @@ class PeriodicalDesk:
         self._default_covers = dict(default_covers)
         self._runner = runner
         self._new_token = new_token
+        self.records = records
         self._comparer = comparer if settings.compare.enabled else None
         self._studies, self._implied = studies, implied
         self._claims: dict[str, RunClaim] = {}
@@ -286,6 +285,18 @@ class PeriodicalDesk:
             except PeriodicalNotFound:
                 continue
         return out
+
+    def cost(self, issue: Issue) -> costs.IssueCost:
+        return self.records.cost(issue)
+
+    def cost_notice(self, issue: Issue) -> str:
+        """만드는 화면에 눈에 띄게 보일 한 줄. 없으면 ""."""
+        return costs.notice(self.cost(issue), self.settings)
+
+    def cost_board(self) -> tuple[costs.CostBoard, int]:
+        """호마다의 비용과 이번 달 합계, 읽지 못한 기록의 수."""
+        rows, broken = self.records.payments()
+        return costs.board(self.issues(), rows, self.today()), broken
 
     def periods(self, kind: IssueKind, n: int = 12) -> list[tuple[Period, bool]]:
         """고를 수 있는 기간과, 이미 만든 호가 있는지. 첫째가 기본이고, 오늘이 말일이면 이달이
@@ -666,7 +677,8 @@ class PeriodicalDesk:
         published = found_items.entry_checked(entry, self.settings, issue)
         found_items.entered_before(issue, entry)
         with self._claimed(issue_id):
-            spending, notices, state = Spending(), [], ""
+            spending, notices, state = self._allowed(issue), [], ""
+            spending.paid = self.records.payer(issue_id, "entry")
             summary = ItemSummary(summary="")
             if entry.text.strip():
                 item = FoundItem(
@@ -689,6 +701,8 @@ class PeriodicalDesk:
                         notices.append("요약을 본문과 견주지 못했습니다. 확인해 주십시오.")
                 if not summary.summary:
                     notices.append("요약하지 못했습니다. 제목과 본문의 수만 담았습니다.")
+                if spending.reached:
+                    notices.append(costs.CAP.format(most=self.settings.schedule.max_cost_usd))
             else:
                 notices.append("참고 본문이 없어 이 소식을 바탕으로 한 글에는 수를 쓸 수 없습니다.")
             done, added, told = found_items.entered(
@@ -766,7 +780,9 @@ class PeriodicalDesk:
             content = self._meaning(issue).picked(issue, picks)
         except StudyRejected as e:
             raise PeriodicalRejected(str(e), e.code) from None
-        return self._save(issue, owner, content=content)
+        saved = self._save(issue, owner, content=content)
+        self.records.wrote(issue, saved, "implied")  # 고르기만 했다 — 글은 AI 의 것이다
+        return saved
 
     def pick_first_implied(self, owner: str, issue_id: str) -> int:
         """규칙의 맨 앞 시사점 — 시험 도구에서만 부른다. 넣은 수(모자라면 0)."""
@@ -931,20 +947,16 @@ class PeriodicalDesk:
             raise PeriodicalRejected(DEEP_AGAIN, "hand_written")
 
     def _allowed(self, issue: Issue) -> Spending:
-        """화면에서 시작한 일 하나가 쓸 수 있는 돈. AI 가 분야 쪽과 연구를 쓰는 모양은 호 하나의
-        글쓰기 비용이 예약 실행의 상한을 넘지 않게 한다 — 옛 모양은 종전대로 막지 않는다."""
-        if not fields.by_ai(issue):
-            return Spending()
-        most = self.settings.schedule.max_cost_usd
-        return Spending(max(0.0, round(most - issue.text_cost_usd, 6)))
+        """지금부터 쓸 수 있는 돈 — 호 하나에 든 것 모두(그림도)가 상한을 넘지 않게."""
+        return Spending(costs.left(self.records.cost(issue), self.settings))
 
     def _begin(self, issue_id: str, step: Step) -> tuple[PeriodicalJob, RunClaim]:
         self.progress(issue_id)  # 끊긴 일을 정리한다
         issue = self._editable(issue_id)
         self._ready(issue, step)
-        if step.kind in ASKS_AI and self._allowed(issue).reached:
+        if self._allowed(issue).reached:
             most = self.settings.schedule.max_cost_usd
-            raise PeriodicalRejected(COST_CAP.format(most=most), "cost_cap")
+            raise PeriodicalRejected(costs.CAP.format(most=most), "cost_cap")
         claim = self.store.claim(issue_id)
         if claim is None:
             raise PeriodicalBusy
@@ -980,7 +992,8 @@ class PeriodicalDesk:
     ) -> PeriodicalJob:
         """끝날 때까지 기다린다 — 예약 실행이 같은 걸음을 차례로 밟는다."""
         job, claim = self._begin(issue_id, step)
-        return await self._execute(owner, issue_id, step, job, claim, spending or Spending())
+        spending = spending or self._allowed(self.store.get(issue_id))
+        return await self._execute(owner, issue_id, step, job, claim, spending)
 
     def progress(self, issue_id: str) -> PeriodicalJob | None:
         job = self.store.job(issue_id)
@@ -1027,6 +1040,8 @@ class PeriodicalDesk:
     ) -> PeriodicalJob:
         run = _Run(self, issue_id, job, spending)
         before = Spending(None, spending.spent_usd, spending.unpriced)
+        spending.paid = self.records.payer(issue_id, step.kind)
+        first: Issue | None = None
         steps: dict[JobKind, Callable[[str, Issue, Step, _Run], Awaitable[str]]] = {
             "find": self._find,
             "plan": self._plan,
@@ -1042,7 +1057,7 @@ class PeriodicalDesk:
         message = FAILED
         estimated = spending.estimated
         try:
-            issue = self._editable(issue_id)
+            issue = first = self._editable(issue_id)
             # 어느 모양의 호든 — 오지 않는 답을 끝없이 기다리면 그 호를 아무도 고치지 못한다
             async with asyncio.timeout(self.settings.schedule.limit_minutes * 60):
                 message = await steps[step.kind](owner, issue, step, run)
@@ -1070,7 +1085,10 @@ class PeriodicalDesk:
                 if n := spending.estimated - estimated:
                     run.notices.append(f"AI 비용 가운데 {n}번은 어림한 값입니다.")
                 run.note(status=status, message=message)
-            except (PeriodicalUnreadable, PeriodicalConflict) as e:
+                self.records.ran(
+                    first, self.store.get(issue_id), run.job, spending.spent_usd - before.spent_usd
+                )
+            except (PeriodicalUnreadable, PeriodicalConflict, PeriodicalNotFound) as e:
                 logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)
             finally:
                 self._claims.pop(issue_id, None)
@@ -1694,17 +1712,22 @@ class PeriodicalDesk:
         n = min(cfg.cover.per_round, flow.pictures_left(issue, cfg))
         drawn = 0
         for at in range(n):
+            if self._allowed(issue).reached:
+                run.notices.append(costs.CAP.format(most=cfg.schedule.max_cost_usd))
+                break
             run.note(message="표지 그림을 그리고 있습니다.", done=at, total=n)
             try:
                 got = await self._painter.paint(self._brief(issue, topic))
             except PainterFailed as e:
                 run.notices.append(_shown(e, NOT_DRAWN))
                 if e.cost_usd:
+                    run.spending.paid(e.cost_usd)
                     lost = round(issue.cover.lost_usd + e.cost_usd, 6)
                     cover = issue.cover.model_copy(update={"lost_usd": lost})
                     issue = self._save(issue, owner, cover=cover)
                     run.notices.append(PAID_ANYWAY)
                 continue
+            run.spending.paid(got.cost_usd)
             sha = self.store.put_image(issue.id, got.data)
             image = CoverImage(
                 sha=sha,

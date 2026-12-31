@@ -266,7 +266,9 @@ class ScheduleSettings(_Config):
 
     weekly: ScheduleSlot = ScheduleSlot()
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
-    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
+    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 호에 모두
+    # 한 호가 이만큼을 넘으면 만드는 화면이 알린다. 막지 않는다
+    notice_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
     starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
     source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
