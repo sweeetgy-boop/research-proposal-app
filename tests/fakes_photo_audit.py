@@ -10,7 +10,10 @@ from rra.domain.rules.photo_audit import PhotoAuditState, Side, photo_key
 class FakePhotoAudit:
     """live·store 는 상대 경로 → 내용. before(key) 는 그 사진을 읽기 직전에 불린다."""
 
-    def __init__(self, live=None, store=None, listed=(), doubtful=0):
+    def __init__(self, live=None, store=None, listed=(), doubtful=0, backed_up=True):
+        self.backed_up = backed_up
+        if not backed_up:  # 자동 백업이 꺼져 있다 — 백업 폴더를 보지 않는다 (ADR 0154)
+            store, listed, doubtful = None, (), 0
         self.live, self.store, self.listed = dict(live or {}), dict(store or {}), set(listed)
         self.doubtful, self.broken = doubtful, False
         self.has_source, self.broken_lists = bool(self.live), 0
@@ -29,6 +32,7 @@ class FakePhotoAudit:
             len(stored),
             self.has_source,
             self.broken_lists,
+            self.backed_up,
         )
 
     async def look(self, key):

@@ -92,9 +92,10 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
   API 를 멈출 때 보내는 중인 메일은 5초까지 기다리고, 남은 것은 "보내기 전에 서버가 꺼졌습니다"로 기록에 남는다.
 - 스위치·묶음 제한·하루 한 번 보내는 알림의 시각은 `config/notify.yaml`. 하루 한 번 할 일은 API 가 떠 있는 동안 돈다
   (launchd 등록 없음). 손으로 돌리기 `.venv/bin/rra notify run-daily` — **오늘 이미 돈 일은 건너뛴다**("오늘 이미
-  돌았습니다"). 같은 알림·메일을 한 번 더 내보내도 될 때만 `--force`. 백업 시간대(02:30~03:30)에는 돌지 않는다.
+  돌았습니다"). 같은 알림·메일을 한 번 더 내보내도 될 때만 `--force`. 정기 백업 시간대(02:30~03:30)에는 돌지 않는다.
 - 지금 등록된 하루 한 번 할 일은 **기한 알림**(`deadlines`, ADR 0096 — 기한 14·7·1·0일 전, 보낸 기록 `data/deadlines/sent/<날짜>.jsonl`,
-  같은 날 한 번 — `--force` 를 줘도 이미 보낸 기한은 다시 보내지 않는다) 하나다. `rra notify status` 가 일마다 마지막 결과를 보인다.
+  같은 날 한 번 — `--force` 를 줘도 이미 보낸 기한은 다시 보내지 않는다)과 **사진 보관함 정리**(`photo_sweep`, ADR 0154 —
+  72시간 지난 보관함 사진과 지운 제안서의 사진 폴더. 알림은 없다) 둘이다. `rra notify status` 가 일마다 마지막 결과를 보인다.
 - 알림 파일은 `data/notifications/`(700/600). `rra db backup` 이 사본 옆에 `<사본 이름>.notifications.tar.gz` 로 함께
   묶고 `rra db restore` 가 `<빈 폴더>/data/notifications/` 로 되살린다(알림함·알림 설정·메일 실패 기록·하루 일 기록).
 
@@ -155,19 +156,19 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 python-pptx 1.0.2 와 그것이 쓰는 XlsxWriter 3.3.7 을 설치했다(라이선스 `docs/third-party-licenses.md` §3). 빠져 있으면 `tools/check_deps.py server` 가
 배포를 멈춘다.
 
-## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
+## 2. launchd 등록 (2종, 공개할 때 + 터널 1종)
 
 | 파일 | 역할 | 일정 | 바인딩 |
 |---|---|---|---|
 | `com.rra.mlx.plist` | 로컬 LLM (`mlx_lm.server`, Qwen2.5-7B-Instruct-4bit) — 2026-10-28 부터 주 작성은 Argon, 로컬은 오류 섹션 대체·L2 로컬 2차 검토 | 상시 (KeepAlive) | 127.0.0.1:8080 |
 | `com.rra.api.plist` | REST API (`rra api`) | 상시 (KeepAlive) | 127.0.0.1:8000 |
-| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) + 사진·run 폴더(과제·작업 문서 포함) 묶음 (ADR 0087) + 알림·기능 데이터 묶음 (ADR 0093·0102) | 매일 03:30 | — |
+| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) + 사진·run 폴더(과제·작업 문서 포함) 묶음 (ADR 0087) + 알림·기능 데이터 묶음 (ADR 0093·0102) | **지금은 등록하지 않는다**(ADR 0154, 5절). 등록하면 매일 03:30 | — |
 | `com.rra.tunnel.plist` | *(이전 계획, 등록 안 함)* Cloudflare Tunnel (`cloudflared tunnel --config ~/.cloudflared/config.yml run rra`) — rra.ai-edu-lab.co.kr → 127.0.0.1:8000 | 상시 (KeepAlive), **Access 확인 뒤에만** | 아웃바운드만 (포트 열지 않음) |
 
 ```bash
-cp deploy/launchd/com.rra.{mlx,api,backup}.plist ~/Library/LaunchAgents/
-for s in mlx api backup; do launchctl load -w ~/Library/LaunchAgents/com.rra.$s.plist; done
-launchctl list | grep com.rra            # 3개가 보이면 등록됨 (PID 가 있으면 실행 중)
+cp deploy/launchd/com.rra.{mlx,api}.plist ~/Library/LaunchAgents/
+for s in mlx api; do launchctl load -w ~/Library/LaunchAgents/com.rra.$s.plist; done
+launchctl list | grep com.rra            # 2개가 보이면 등록됨 (PID 가 있으면 실행 중)
 # 공개(시범)까지 했을 때만 — cloudflared 설치·login·create·route dns·Access 설정이 끝난 뒤 (docs/deploy-exposure.md §5.3·5.4)
 cp deploy/launchd/com.rra.tunnel.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.tunnel.plist
 ```
@@ -214,7 +215,7 @@ Streamlit 화면(`rra ui`, 127.0.0.1:8501)은 시연 때만 손으로 띄운다.
 - 도는 동안 `rra runs active` 가 1건으로 세므로 `tools/deploy.sh --wait` 가 기다린다. 다만 그 앞의 `git pull` 은 기다리지
   않으니 월·수 05:30~06:30 에는 배포하지 않는 편이 낫다.
 
-**야간 평가 L1 (`com.rra.eval.plist`, ADR 0058, 2026-11-09) — 보류(설치하지 않는다, 2026-11-09 밤 방침: 평가는 하지 않고 문제가 생기면 그때 고친다. 필요 시 아래 절차로 재개)** — 매일 04:30(백업 03:30 뒤) 자동 생성 문제를 돌려
+**야간 평가 L1 (`com.rra.eval.plist`, ADR 0058, 2026-11-09) — 보류(설치하지 않는다, 2026-11-09 밤 방침: 평가는 하지 않고 문제가 생기면 그때 고친다. 필요 시 아래 절차로 재개)** — 매일 04:30(정기 백업 시각 03:30 뒤) 자동 생성 문제를 돌려
 `eval/results/<날짜>-l1-nightly.json`(수치만)을 남긴다. `tools/with_heavy_lock.py` 를 거치므로 적재·재색인과 겹치지 않고,
 Gemini 는 `config/eval.yaml daily_llm_calls`(150) 안에서만 — 카운터는 운영 예산(`llm.yaml budget`, 600)과 다른 파일이다.
 통합 전에는 `python -m rra.entrypoints.cli_eval`, 통합 뒤에는 `rra eval run --suite l1` 과 같다. 절차·봉인 묶음 규칙은 `docs/eval-protocol.md`.
@@ -254,9 +255,8 @@ curl -s -H "X-RRA-Token: $RRA_API_TOKEN" -H 'content-type: application/json' \
      http://127.0.0.1:8000/v1/precheck                      # 유사과제 알림
 .venv/bin/rra sources check                                  # ScienceON·NTIS·KIPRIS 키 유무(값 없음)·왕복·record_tag 진단
 .venv/bin/rra ingest --source own_projects,own_docs --skip-unavailable   # 적재는 손으로 (예약 없음, 기본 소스당 5000)
-.venv/bin/rra db backup --out data/backups --keep 7          # 사본 1회 수동 실행 → data/backups 에 7벌까지
 .venv/bin/rra runs purge --dry-run                            # 만료 run (security.yaml retention_days, 180일)
-tail -n 50 ~/Library/Logs/rra-{mlx,api,backup}.err.log
+tail -n 50 ~/Library/Logs/rra-{mlx,api}.err.log
 /Applications/Tailscale.app/Contents/MacOS/Tailscale funnel status   # 443 에 "(Funnel on)" — 공개 경로 확인은 이 맥 밖에서(pilot-guide §1.5)
 # (이전 계획) curl -sI https://rra.ai-edu-lab.co.kr | head -3   # Cloudflare 터널 기동 뒤: 302 → cloudflareaccess.com
 ```
@@ -305,6 +305,11 @@ main 을 운영 API 에 반영하는 명령은 `tools/deploy.sh` 하나다 — m
 healthz·로그인 화면·외부 주소 확인 → `docs/history/deploys/` 기록. 규칙(자동 재시작 금지, 반영 대기 목록, 보안·접속 오류는 즉시)은
 `docs/pilot-guide.md` §6.3. 화면 하단과 `/healthz` 의 `version` 이 배포된 커밋을 보여 준다.
 
+**배포 직전 백업** (ADR 0154) — `tools/deploy.sh` 는 백업하지 않는다. 배포하기 바로 전에 한 번 한다. 최근 5벌만 남고 더 오래된 것은 지워진다.
+```bash
+cd ~/projects/research-proposal-app && .venv/bin/rra db backup --out data/backups-predeploy --keep 5
+```
+
 **되돌리기** (ADR 0126) — `tools/rollback.sh [<커밋>] [--dry-run] [--wait [--wait-max 초]] [--force] [--no-external]`. 커밋을 적지 않으면 직전에
 배포했던 버전. 작업 트리 전체를 그 커밋으로 바꿔 코드·`config/`·프롬프트·화면이 함께 되돌아가고, 재시작하기 전에 그 버전의 코드가 그 버전의 설정으로
 실제로 뜨는지 시험한다. 실패하면 원래 버전으로 돌아간다. launchd 가 이 저장소의 `config/` 가 아닌 폴더(`RRA_CONFIG_DIR`)를 쓰면 시작하지 않는다.
@@ -323,16 +328,33 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
 ## 5. 보존·백업·재색인 (보안 I)
 
 - `rra runs purge` 는 만료 run 을 지운다(주 1회 launchd 로 돌려도 된다 — 아직 plist 없음).
-- `rra db backup --out data/backups --keep 7` 은 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 7벌만 남긴다
+- **자동 백업은 하지 않는다 (2026-12-31, ADR 0154).** 남는 백업은 배포 직전 백업(`data/backups-predeploy`, 최근 5벌)뿐이다. `tools/rollback.sh` 는 되돌리기 전에
+  스스로 같은 폴더에 백업한다. **되살릴 수 있는 것은 그 백업을 만든 때까지다 — 배포와 배포 사이에 생기거나 고친 자료는 백업이 없다.** 같은 디스크에 있으므로
+  디스크가 고장 나면 그것도 잃는다. `data/backups` 의 옛 새벽 백업은 소유자가 말할 때까지 지우지 않는다. 앱도 배포도 그 폴더를 건드리지 않는다.
+- **자동 백업을 다시 켜기** — 스위치와 launchd 등록 두 가지다. 하나만 하면 안 된다(스위치만 켜면 앱이 날마다 "정기 백업이 빠졌습니다"를 알리며 대신 백업하고,
+  등록만 하면 빠져도 알리지 않는다). 순서:
+  1. `data/backups` 의 옛 백업을 남겨야 하면 먼저 다른 폴더로 옮긴다 — 다시 켠 백업은 `--keep 7` 이라 7벌을 넘는 옛 사본을 지운다.
+  2. `config/backup.yaml` 의 `enabled` 를 `true` 로 바꾸는 PR 을 합치고 배포한다. 백업 알림과 주간 사진 점검의 백업 쪽도 이 스위치로 함께 켜진다.
+     앱이 뜨면 바로 백업을 한 번 하고, 꺼 둔 날들을 "빠진 날"로 한 번 알린다(정상이다).
+  3. 같은 날 launchd 에 등록한다(plist 의 계정 경로를 다른 plist 처럼 이 맥에 맞춘다). `run_at`·`keep`·`folder` 는 `config/backup.yaml` 과 같아야 한다.
+     ```bash
+     cp deploy/launchd/com.rra.backup.plist ~/Library/LaunchAgents/
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.rra.backup.plist
+     launchctl list | grep com.rra.backup
+     ```
+  4. 다음 날 `data/backups` 에 03:30 의 사본이 있는지 본다. 다시 끌 때는 스위치를 `false` 로 배포하고
+     `launchctl bootout gui/$(id -u)/com.rra.backup` 뒤 `~/Library/LaunchAgents/com.rra.backup.plist` 를 지운다.
+- `rra db backup --out <폴더> --keep <벌 수>` 는 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 그 폴더에 적은 벌 수만 남긴다
   (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다). 사본 옆에 같은 이름으로
   양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)·알림 폴더 묶음(`.notifications.tar.gz`, ADR 0093)·기능 데이터 묶음(`.feedback.tar.gz` = 오류·건의 접수 `data/feedback/reports/` — 같은 폴더의 선택 기록 `*.jsonl` 은 넣지 않는다, `.deadlines.tar.gz` = 기한 알림 보낸 기록 `data/deadlines/`, ADR 0102, `.shares.tar.gz` = 공유 목록·의견 `data/shares/`, ADR 0103 — #243)이 붙고 사본과 함께 지워진다. 폴더가 없으면 빈 묶음이다. `data/auth/` 는 아직 묶지 않는다(비밀 키와 함께 다뤄야 해서 따로 결정).
-- 빠진 정기 백업(ADR 0129): 맥이 꺼져 있던 시각의 예약은 다시 돌지 않는다. 앱이 뜨면 바로, 그 뒤 30분마다 살펴보고 빠졌으면 같은 백업을 한 번 한 뒤
+- 빠진 정기 백업(ADR 0129) — **자동 백업을 켰을 때만**: 맥이 꺼져 있던 시각의 예약은 다시 돌지 않는다. 앱이 뜨면 바로, 그 뒤 30분마다 살펴보고 빠졌으면 같은 백업을 한 번 한 뒤
   관리자 알림을 보낸다(`config/backup.yaml` — 정기 시각·보관 수는 `com.rra.backup.plist` 와 같아야 한다). 같은 폴더의 백업은 한 번에 하나만 돈다.
   "사본이 온전하지 않습니다" 알림은 DB 가 손상됐다는 뜻이다 — 온전한 옛 사본은 지워지지 않으니 자료를 점검한다. "다른 백업이 끝나지 않고 있습니다"
   는 멈춘 `rra db backup` 프로세스를 사람이 확인하라는 뜻이다(앱은 끝내지 않는다).
-- 주간 사진 점검(ADR 0144): 일요일 새벽(04:30~07:00)에 원본과 백업의 사진을 처음 저장한 기록과 견주어 다르면 관리자에게 알린다. 고치지 않는다
+- 주간 사진 점검(ADR 0144): 일요일 새벽(04:30~07:00)에 원본과 백업의 사진을 처음 저장한 기록과 견주어 다르면 관리자에게 알린다. 고치지 않는다.
+  자동 백업이 꺼져 있으면 원본과 처음 기록만 견주고 백업 폴더는 보지 않는다(ADR 0154)
   (`config/photo_audit.yaml`, 상태 `data/photo_audit/state.json`). 마지막 점검은 관리자 화면 알림 탭에 있다.
-- 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
+- 되살리기(ADR 0087): `rra db restore --from data/backups-predeploy/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
   `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/`·`runs/`(과제 `_projects/`·작업 문서 `_docs/` 포함)·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
   (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를
   멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의

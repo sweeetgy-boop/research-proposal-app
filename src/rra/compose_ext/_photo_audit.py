@@ -36,7 +36,9 @@ def build_photo_audit(settings, *, notifier, store):
     cfg = _settings(settings)
     if cfg is None:
         return None
-    backups = data_path(settings, feature_config(settings, "backup", BackupSettings).folder)
+    backup = feature_config(settings, "backup", BackupSettings)
+    # 자동 백업이 꺼져 있으면 백업 폴더를 보지 않는다 — 스위치 하나로 함께 켜진다 (ADR 0154)
+    backups = data_path(settings, backup.folder) if backup.enabled else None
     return PhotoAuditWatch(
         PhotoAuditReader(data_location(settings, "photos"), backups, chunk=cfg.chunk_kb << 10),
         _state(settings),
@@ -52,9 +54,12 @@ def build_photo_audit(settings, *, notifier, store):
 
 def build_photo_check_line(settings):
     """관리자 화면의 "사진 점검" 한 줄을 내는 함수. 꺼져 있으면 None."""
+    from rra.config_loader import feature_config
+    from rra.domain.rules.backup_schedule import BackupSettings
     from rra.domain.rules.photo_audit import status_text
 
     if _settings(settings) is None:
         return None
     state = _state(settings)
-    return lambda: status_text(state.load())
+    backed_up = feature_config(settings, "backup", BackupSettings).enabled
+    return lambda: status_text(state.load(), backed_up=backed_up)

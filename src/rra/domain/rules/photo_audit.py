@@ -89,16 +89,19 @@ def photo_key(rel: str) -> str | None:
     return str(path.with_suffix("")) if known else None
 
 
-def judge(source: Side, backup: Side, *, listed: bool, used: bool = False) -> str:
+def judge(
+    source: Side, backup: Side, *, listed: bool, used: bool = False, backed_up: bool = True
+) -> str:
     """`ok`·`source`(원본이 상함)·`backup`(백업이 상함)·`both`(둘 다 상했거나 없음)·`lost`(제안서가
     쓰는데 원본이 없음 — 백업은 온전)·`missing`(백업에 있어야 하는데 없음)·`no_record`(기록이 어느
     쪽에도 없어 견줄 수 없음). listed 는 남은 사본의 목록에, used 는 지금 있는 제안서에 있다는 뜻.
 
     쓰는 제안서가 없는데 원본도 없는 것은 지운 제안서라 정상이다(기록만 남았으면 사진을 잃은 것).
-    백업에 없고 목록에도 없으면 아직 백업하기 전의 새 사진이다."""
+    백업에 없고 목록에도 없으면 아직 백업하기 전의 새 사진이다. backed_up 이 False 면 백업을 보지
+    않는 때다(ADR 0154) — 원본만으로 가린다."""
     if used and source.photo is None and not source.has_record:
         whole = backup.photo is not None and backup.photo == backup.record
-        return "lost" if whole else "both"
+        return "lost" if whole or not backed_up else "both"
     if (source.photo or backup.photo) and not (source.record or backup.record):
         return "no_record"
     kept = backup.record if backup.has_record else source.record
@@ -118,14 +121,21 @@ def count(verdicts: Iterable[str]) -> dict[str, int]:
 
 
 def whole_loss(
-    state: PhotoAuditState, *, photos: int, stored: int, has_source: bool, broken_lists: int
+    state: PhotoAuditState,
+    *,
+    photos: int,
+    stored: int,
+    has_source: bool,
+    broken_lists: int,
+    backed_up: bool = True,
 ) -> dict[str, int]:
     """한 장씩 봐서는 모르는 것 — 폴더나 목록이 통째로 없어졌는가. photos 는 어디에든 있는 사진,
-    stored 는 창고의 사진, has_source 는 원본 폴더가 있는가(앱은 이 폴더를 지우지 않는다)."""
+    stored 는 창고의 사진, has_source 는 원본 폴더가 있는가(앱은 이 폴더를 지우지 않는다).
+    backed_up 이 False(백업을 보지 않음)면 창고가 빈 것은 문제가 아니다."""
     lost = {
         "lists": broken_lists,
         "no_source": int(photos > 0 and not has_source),
-        "no_store": int(photos > 0 and state.stored > 0 and not stored),
+        "no_store": int(backed_up and photos > 0 and state.stored > 0 and not stored),
         "all_gone": 0 if photos else state.photos,
     }
     return {kind: n for kind, n in lost.items() if n}
@@ -145,7 +155,7 @@ class PhotoAuditState(BaseModel):
     failed_on: date | None = None  # 점검하다 오류가 난 날 — 그날은 다시 하지 않는다
     told_failed: bool = False
     told_late: bool = False
-    told_doubtful: int = 0  # 매일 백업이 찾은 것 중 이미 알린 건수
+    told_doubtful: int = 0  # 백업이 찾은 것 중 이미 알린 건수
     pending: list[str] = Field(default_factory=list)  # 알림함에 넣지 못한 글
 
     @field_validator("since", "done_at")
@@ -190,7 +200,7 @@ def is_late(state: PhotoAuditState, now: datetime, cfg: PhotoAuditSettings) -> b
 
 
 def is_more(doubtful: int, state: PhotoAuditState) -> bool:
-    """매일 백업이 찾은 것이 이미 알린 것보다 많은가 — 주간 점검이 알린 것도 알린 것이다."""
+    """백업이 찾은 것이 이미 알린 것보다 많은가 — 주간 점검이 알린 것도 알린 것이다."""
     return doubtful > max(
         state.told_doubtful, sum(state.found.get(kind, 0) for kind in PHOTO_KINDS)
     )
@@ -211,6 +221,7 @@ FOUND = PHOTO_KINDS | {
     "lists": "읽히지 않는 백업 목록 {}개",
     "all_gone": "지난번 {}장이 모두 없음(제안서를 모두 지웠다면 정상)",
 }
+BACKUP_KINDS = ("backup", "missing", "no_store", "lists")  # 백업 쪽만의 문제
 FAILED = "주간 사진 점검을 하지 못했습니다 — 자료 폴더를 읽지 못했습니다. 내일 다시 합니다."
 
 
@@ -234,15 +245,16 @@ def late_text(state: PhotoAuditState, now: datetime, cfg: PhotoAuditSettings) ->
 
 def doubtful_text(doubtful: int) -> str:
     return (
-        f"정기 백업에서 기록과 맞지 않는 사진 {doubtful}장을 찾았습니다. 백업에 있던 것은 덮지 "
+        f"백업하면서 기록과 맞지 않는 사진 {doubtful}장을 찾았습니다. 백업에 있던 것은 덮지 "
         "않았습니다."
     )
 
 
-def status_text(state: PhotoAuditState) -> str:
-    """관리자 화면의 한 줄."""
+def status_text(state: PhotoAuditState, *, backed_up: bool = True) -> str:
+    """관리자 화면의 한 줄. 백업을 보지 않으면 전에 찾아 둔 백업 쪽 문제도 보이지 않는다."""
     if state.done_at is None:
         return "아직 점검하지 않았습니다."
     at = state.done_at
-    result = _counts(state.found) or "이상 없음"
+    hidden = () if backed_up else BACKUP_KINDS
+    result = _counts({k: n for k, n in state.found.items() if k not in hidden}) or "이상 없음"
     return f"{at.year}년 {at.month}월 {at.day}일 {at:%H:%M} · 사진 {state.photos}장 · {result}"

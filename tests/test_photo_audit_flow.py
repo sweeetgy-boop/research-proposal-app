@@ -45,9 +45,18 @@ def test_shipped_settings_are_on_and_clear_of_the_backup():
 def settings(tmp_path):
     config = tmp_path / "config"
     shutil.copytree(ROOT / "config", config, ignore=shutil.ignore_patterns("*.hwpx"))
+    auto_backup(config, on=True)
     return Settings(
         _env_file=None, config_dir=config, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs"
     )
+
+
+def auto_backup(config, *, on):
+    path = config / "backup.yaml"
+    other, value = ("false", "true") if on else ("true", "false")
+    text = path.read_text("utf-8")
+    assert f"\nenabled: {other}\n" in text
+    path.write_text(text.replace(f"\nenabled: {other}\n", f"\nenabled: {value}\n"))
 
 
 @pytest.fixture
@@ -230,6 +239,40 @@ async def test_whole_folders_gone(settings, proposal, tmp_path):
     assert await said() and state() == {"lists": 1}
     listing.write_bytes(whole)
     assert await said() == "" and state() == {}
+
+
+async def test_without_automatic_backup_only_the_source_is_checked(settings, proposal, tmp_path):
+    """자동 백업을 끈 뒤 (ADR 0154) — 백업 쪽은 상해도 비어도 보지 않고, 원본이 상하거나
+    없어지면 알린다. 스위치를 켜면 백업 쪽도 다시 본다."""
+    run, ids = proposal
+    await back_up(settings, tmp_path)
+    assert await audit(settings, tmp_path).check() == "done"
+    auto_backup(tmp_path / "config", on=False)
+    week = iter(range(1, 9))
+
+    async def found():
+        now = SUNDAY + timedelta(days=7 * next(week))
+        assert await audit(settings, tmp_path, now).check() == "done"
+        return json.loads((tmp_path / "data/photo_audit/state.json").read_text())["found"]
+
+    backups = tmp_path / "data/backups"
+    store = backups / "photos"
+    (store / f"{USER}/runs/{run}/{ids[0]}.jpg").write_bytes(b"photo-X")
+    next(backups.glob("*.photos.json")).write_text("{")
+    (backups / ".photo-check.json").write_text('{"doubtful": 3}')
+    assert await found() == {}
+    store.rename(tmp_path / "away")
+    assert await found() == {} and titles(tmp_path) == []
+    assert "이상 없음" in build_photo_check_line(settings)()
+    live = tmp_path / f"data/photos/{USER}/runs/{run}"
+    (live / f"{ids[0]}.jpg").write_bytes(b"photo-X")
+    assert await found() == {"source": 1}
+    shutil.rmtree(tmp_path / "data/photos")
+    assert await found() == {"lost": 2, "no_source": 1}
+    assert len(titles(tmp_path)) == 2 and not any("백업" in t for t in titles(tmp_path))
+    (tmp_path / "away").rename(store)
+    auto_backup(tmp_path / "config", on=True)
+    assert await found() == {"both": 1, "lost": 1, "no_source": 1, "lists": 1}
 
 
 @pytest.mark.parametrize("backed_up", [True, False])
