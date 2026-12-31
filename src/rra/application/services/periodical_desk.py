@@ -500,12 +500,8 @@ class PeriodicalDesk:
             raise texts.TextRejected([Problem(code="field", slot=s, text=t) for s, t in found])
         now = issue.content and fields.arranged(issue.content, issue, self.settings)
         content = fields.arranged(content, issue, self.settings)
-<<<<<<< HEAD
-        done = texts.edited(now, content, self._ground(issue), self.settings)
-=======
         base = self._ground(issue.model_copy(update={"content": content}))
         done = texts.edited(now, content, base, self.settings)
->>>>>>> feat/periodicals-seven-fields
         if isinstance(done, MonthlyContent):
             items = {i.id: i for i in issue.items}
             known = month.event_days(issue.content)
