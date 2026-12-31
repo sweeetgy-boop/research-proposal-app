@@ -8,8 +8,8 @@ const PORT = Number(process.env.RRA_E2E_PORT ?? 8010);
 /** 편집 화면 시험 전용 서버의 포트. 한 포트만 쓸 수 있는 곳에서는 RRA_E2E_ONLY=main, editor, new-shape 로 나눠 돌린다 */
 const ONLY = process.env.RRA_E2E_ONLY ?? "";
 const EDITOR_PORT = Number(process.env.RRA_E2E_EDITOR_PORT ?? (ONLY === "editor" ? PORT : PORT + 1));
-/** 정기 보고서의 새 모양(ADR 0152)만 보는 서버 — 새 호의 모양은 서버의 설정이 정한다 */
-const SHAPE_PORT = Number(process.env.RRA_E2E_SHAPE_PORT ?? (ONLY === "new-shape" ? PORT : PORT + 2));
+/** 정기 보고서의 새 모양(ADR 0152)만 보는 서버 — 새 호의 모양은 서버의 설정이 정한다. PORT + 2 는 편집 화면을 끈 서버(edit-doc-off.spec.ts)의 것 */
+const SHAPE_PORT = Number(process.env.RRA_E2E_SHAPE_PORT ?? (ONLY === "new-shape" ? PORT : PORT + 3));
 const SHAPE_SPECS = /periodicals-new-shape\.spec\.ts$/;
 /** 스위치를 켠 설정 사본이 필요한 시험 — 편집 화면과 연구보고서(ADR 0133·0140) */
 const EDITOR_SPECS = /(editor|final-report|periodicals)(-.*)?\.spec\.ts$/;
