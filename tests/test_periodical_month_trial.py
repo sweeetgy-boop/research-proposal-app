@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from rra.adapters.periodicals.out_folder import MARK
 from rra.domain.models.periodical import Issue
 from rra.settings import Settings
 from tests.tools import periodical_month_trial as tool
@@ -40,7 +41,7 @@ def test_steps_go_on_where_they_stopped(tmp_path, capsys):
     assert issue.items == before.items and issue.layout == "research6"
     assert issue.studies and len(issue.content.implications.rows) == 3
     assert not any(r.checked for r in issue.content.implications.rows)  # 확인은 사람이 한다
-    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [tool.MARK, "monthly-202611.pdf"]
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [MARK, "monthly-202611.pdf"]
     shown = capsys.readouterr().out
     texts = [i.title for i in (*issue.items, *issue.studies)]
     texts += [r.title for r in issue.content.implications.rows] + [issue.cover.title]

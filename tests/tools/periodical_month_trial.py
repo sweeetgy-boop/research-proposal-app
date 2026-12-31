@@ -30,7 +30,9 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
+from rra.adapters.periodicals import out_folder
 from rra.adapters.periodicals.file_store import FilePeriodicalStore
+from rra.adapters.rendering.pdf_text import pages_of
 from rra.adapters.runs.asyncio_runner import AsyncioTaskRunner
 from rra.adapters.system import new_token, utc_stamp
 from rra.application.ports.periodical_writer import Spending
@@ -38,31 +40,22 @@ from rra.application.services.periodical_desk import CoverChange, PeriodicalDesk
 from rra.compose_ext import _periodical_parts, periodicals
 from rra.composition import build_ask, build_prompt_library
 from rra.config_loader import feature_config, resolve_data_dir
-from rra.domain.models.periodical import DEFAULT_COVER, Issue, Problem, WeekChoice
+from rra.domain.models.periodical import DEFAULT_COVER, Issue, WeekChoice
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_research as research
+from rra.domain.rules import periodical_review as rules
 from rra.settings import Settings, load_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = "trial"
 STATE = "month-trial.json"
-MARK = ".month-trial"  # 이 도구가 만든 폴더의 표식
-REPOSITORY = (".git", "pyproject.toml")
-APP_DATA = ("rra.sqlite", "auth", "runs", "periodicals", "backup", "deploy", "photos")
 STEPS = (
     "find", "plan", "write", "topics", "studies", "pick_studies", "study_text", "implied",
     "pick_implied", "pdf", "check",
 )  # fmt: skip
-COLUMNS = {
-    "넘침": ("overflow",),
-    "숫자": ("number", "figure", "diagram_value", "condition", "compare_needed"),
-    "출처": ("no_source", "unknown_source", "dropped_source", "foot"),
-    "기간": ("week", "event_day", "ahead", "old"),
-    "담당자 확인": ("unchecked", "name", "item_title"),
-}
 
 
 class Stopped(Exception):
@@ -70,37 +63,10 @@ class Stopped(Exception):
 
 
 # ── 폴더 ─────────────────────────────────────────────────
-def _inside(path: Path, folder: Path) -> bool:
-    """맥의 디스크는 대소문자를 가리지 않는다 — 이름이 아니라 같은 폴더인지로 본다."""
-    return path.is_relative_to(folder) or (
-        folder.exists() and any(p.samefile(folder) for p in (path, *path.parents) if p.exists())
-    )
-
-
 def refused(path: Path, settings: Settings) -> str:
-    """쓸 수 없는 폴더인 까닭. 써도 되면 빈칸. **허용한 곳만** 된다 — 비어 있거나 아직 없는 폴더,
-    또는 이 도구의 표식이 있는 폴더. 그 위의 폴더가 저장소나 앱의 데이터여도 거절한다: 운영 앱은 이
-    저장소와 다른 사본일 수 있어 정해 둔 경로로는 가릴 수 없다. 링크는 가리키는 곳으로 본다."""
-    path = path.expanduser().resolve()
-    above = (path, *path.parents)
+    """쓸 수 없는 폴더인 까닭. 써도 되면 빈칸."""
     ours = {resolve_data_dir(settings, cwd=ROOT), resolve_data_dir(None, cwd=ROOT)}
-    if any(_inside(path, d) or _inside(d, path) for d in ours):
-        return "운영 데이터 폴더는 쓸 수 없습니다. 새 폴더를 주십시오."
-    if any((p / mark).exists() for p in above for mark in REPOSITORY):
-        return "저장소 안에는 둘 수 없습니다. 저장소 밖의 새 폴더를 주십시오."
-    if any((p / mark).exists() for p in above for mark in APP_DATA if not (p / MARK).is_file()):
-        return "앱의 데이터 폴더로 보입니다. 새 폴더를 주십시오."
-    if path.exists() and not path.is_dir():
-        return "폴더가 아닙니다."
-    if path.exists() and any(path.iterdir()) and not (path / MARK).is_file():
-        return "이 도구가 만들지 않은 폴더입니다. 새 폴더를 주십시오."
-    return ""
-
-
-def claim(folder: Path) -> None:
-    """이 도구의 폴더라는 표식."""
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / MARK).write_text("정기 보고서 월간 시험 도구가 만든 폴더\n", encoding="utf-8")
+    return out_folder.refused(path, ours)
 
 
 class State:
@@ -325,13 +291,10 @@ class Trial:
         issue = self.issue
         got = await self.desk.check(self.id)
         sheet = layout.sheet(issue, self.cfg)
-        pages = printed(self.out / f"{issue.id}.pdf") if self.looks else []
-        more = [
-            *foot_problems(sheet, pages),
-            *old_studies(issue),
-        ]
-        rows = table([*got.problems, *more], issue)
-        for line in lines_of(rows):
+        pages = pages_of((self.out / f"{issue.id}.pdf").read_bytes()) if self.looks else []
+        more = [*rules.foot_problems(sheet, pages), *rules.study_problems(issue)]
+        rows = rules.by_page([*got.problems, *more], issue)
+        for line in rules.page_lines(rows):
             print(line)
         wrong = sum(n for row in rows.values() for k, n in row.items() if k != "담당자 확인")
         self.failed = wrong > 0
@@ -340,64 +303,6 @@ class Trial:
             f"담당자가 확인할 것 {sum(r['담당자 확인'] for r in rows.values())}건, "
             f"알림 {len(got.advice)}건"
         )
-
-
-# ── 검사 ─────────────────────────────────────────────────
-def printed(path: Path) -> list[str]:
-    """PDF 의 쪽마다 글 — 빈칸을 뺀다."""
-    import pymupdf
-
-    with pymupdf.open(path) as doc:
-        return ["".join(page.get_text().split()) for page in doc]
-
-
-def foot_problems(sheet, pages: list[str]) -> list[Problem]:
-    """본문이 단 출처가 그 쪽 아래에 번호와 함께 찍혔는가 — 찍힌 PDF 에서 본다."""
-    out = []
-    on = layout.cited_on(sheet.content)
-    for page, ids in on.items():
-        wanted = {sheet.numbers[i] for i in ids if i in sheet.numbers}
-        feet = {f.number: "".join(f.text.split()) for f in sheet.feet.get(page, ())}
-        missing = wanted - feet.keys()
-        if pages:
-            body = pages[page - 1] if page <= len(pages) else ""
-            missing |= {n for n, text in feet.items() if text not in body}
-        out += [Problem(code="foot", text="", slot=f"page.{page}") for _ in missing]
-    return out
-
-
-def old_studies(issue: Issue) -> list[Problem]:
-    """실은 연구 가운데 기간을 벗어난 것."""
-    period = issue.period
-    late = {
-        i.id for i in issue.studies if i.study and research.too_old(i.study, i.published, period)
-    }
-    return [
-        Problem(code="old", text="", slot=slot)
-        for slot, box in research.boxes(issue.content)
-        for e in box.entries
-        if e.item in late
-    ]
-
-
-def table(problems: list[Problem], issue: Issue) -> dict[int, Counter]:
-    """쪽 → 검사 → 건수."""
-    rows = {n: Counter() for n in range(1, fields.last_page(issue.content) + 1)}
-    for p in problems:
-        head, _, n = p.slot.partition(".")
-        known = head == "page" and n.isdigit()
-        page = int(n) if known else layout.page_of(issue.kind, issue.content, p.slot)
-        name = next((k for k, codes in COLUMNS.items() if p.code in codes), "그 밖")
-        rows.setdefault(page, Counter())[name] += 1
-    return rows
-
-
-def lines_of(rows: dict[int, Counter]) -> list[str]:
-    names = [*COLUMNS, "그 밖"]
-    return [
-        " | ".join(["쪽", *names]),
-        *(" | ".join([str(n), *(str(row[k]) for k in names)]) for n, row in sorted(rows.items())),
-    ]
 
 
 # ── 부르기 ───────────────────────────────────────────────
@@ -470,10 +375,10 @@ def main(argv: list[str] | None = None) -> int:
             if why := refused(folder, settings):
                 raise Stopped(why)
         args.data, args.out = (p.expanduser().resolve() for p in (args.data, args.out))
-        if _inside(args.out, args.data) or _inside(args.data, args.out):
+        if out_folder.inside(args.out, args.data) or out_folder.inside(args.data, args.out):
             raise Stopped("데이터 폴더와 결과 폴더는 따로 두어야 합니다.")
         for folder in (args.data, args.out):  # 둘 다 살핀 뒤에야 처음 쓴다
-            claim(folder)
+            out_folder.claim(folder)
         return asyncio.run(trial(args, settings))
     except Stopped as e:
         print(e, file=sys.stderr)
