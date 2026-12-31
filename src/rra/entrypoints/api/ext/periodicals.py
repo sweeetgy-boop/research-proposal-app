@@ -13,6 +13,7 @@
 - POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover|compare
 - POST /v1/periodicals/{id}/ai/items                직접 넣는 자료 한 건(끝날 때까지 기다린다)
 - PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
+- PUT  /v1/periodicals/{id}/layout · /items/{item}/field   초안의 모양 · 소식의 분야
 - PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals · /compared
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
@@ -51,11 +52,13 @@ from rra.domain.models.periodical import (
     DEFAULT_COVER,
     ISSUE_ID,
     Issue,
+    IssueLayout,
     PeriodicalJob,
     Strip,
     WeekChoice,
 )
 from rra.domain.models.periodical_content import Content
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
@@ -124,6 +127,16 @@ class PeriodicalWeeksIn(_Versioned):
 
 class PeriodicalKeepIn(_Versioned):
     issues: list[Annotated[str, Field(pattern=ISSUE_ID)]] = Field(min_length=1, max_length=6)
+
+
+class PeriodicalLayoutIn(_Versioned):
+    layout: IssueLayout
+
+
+class PeriodicalFieldIn(_Versioned):
+    field: str = Field(max_length=40)
+    tags: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=5)
+    related: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=5)
 
 
 class PeriodicalPutBackIn(_Versioned):
@@ -205,6 +218,7 @@ def _head(prefix: str, issue: Issue) -> dict[str, Any]:
         "edition": issue.edition,
         "published": issue.published,
         "status": issue.status,
+        "layout": issue.layout,
         "fixed_at": issue.fixed_at,
         "title": issue.cover.title,
         "subtitle": issue.cover.subtitle,
@@ -241,6 +255,12 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         **_head(prefix, issue),
         "editable": can_make and issue.status == "draft",
         "version": issue.version,
+        "can_convert": (
+            can_make and issue.status == "draft" and not issue.layout and cfg.field_pages.enabled
+        ),
+        "field_specs": [
+            {"id": f.id, "label": f.label, "about": f.about} for f in fields.specs(cfg, issue)
+        ],
         "scheduled": flow.scheduled(issue),
         "as_of": periods.as_of_label(issue.as_of) if issue.as_of else "",
         "over": periods.ended(issue.period, desk.today()),
@@ -656,6 +676,24 @@ def register(app, ctx) -> None:
         owner = maker(request)
         with told():
             issue = desk.set_as_of(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/layout")
+    async def periodical_layout(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalLayoutIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue, notices = desk.turn(owner, issue_id, **body.model_dump())
+        return {**view(issue), "notices": notices}
+
+    @app.put(f"{base}/{{issue_id}}/items/{{item}}/field")
+    async def periodical_field(
+        request: Request, issue_id: IssueIdIn, item: str, body: PeriodicalFieldIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.place_item(owner, issue_id, item, **body.model_dump())
         return view(issue)
 
     @app.put(f"{base}/{{issue_id}}/lowered")

@@ -56,6 +56,7 @@ from rra.domain.models.periodical import (
     FoundItem,
     Issue,
     IssueKind,
+    IssueLayout,
     JobKind,
     JobStatus,
     LaneResult,
@@ -76,6 +77,8 @@ from rra.domain.rules import periodical_changes as changes
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
 from rra.domain.rules import periodical_days as days
+from rra.domain.rules import periodical_field_text as field_text
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
@@ -114,6 +117,8 @@ NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
 AS_OF_STAYS = "아직 끝나지 않은 달이라 기준 시각을 지울 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
+LAYOUT_OFF = "분야마다 한 쪽인 모양은 아직 쓸 수 없습니다."
+NOT_BY_AI = "분야마다 한 쪽인 호의 글은 아직 AI 가 쓰지 않습니다. 직접 고쳐 주십시오."
 PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
 NOT_SUMMARIZED = "일부 자료를 요약하지 못했습니다."
 NOT_DRAWN = "그림 한 장을 그리지 못했습니다."
@@ -312,6 +317,7 @@ class PeriodicalDesk:
             Issue(
                 id=periods.issue_id(period),
                 period=period,
+                layout=fields.new_layout(self.settings),
                 as_of=now if early else "",
                 created_by=owner,
                 updated_by=owner,
@@ -411,7 +417,7 @@ class PeriodicalDesk:
         if found is None or not isinstance(issue.content, MonthlyContent):
             raise PeriodicalRejected("없는 글입니다. 화면을 새로 고쳐 주십시오.", "unknown_item")
         done = lowered.put_back(issue.content, found)
-        if done is None:
+        if done is None or any(field_text.misfits(done, issue, self.settings)):
             raise PeriodicalRejected("이 글이 있던 칸이 이제 없습니다.", "no_slot")
         left = [x for x in issue.lowered if x is not found]
         return self._save(issue, owner, content=self._placed(done, issue, done), lowered=left)
@@ -490,7 +496,11 @@ class PeriodicalDesk:
         issue = self._for_person(issue_id, base_version)
         if content.kind != issue.kind:
             raise PeriodicalRejected(WRONG_KIND, "kind")
-        done = texts.edited(issue.content, content, self._ground(issue), self.settings)
+        if found := list(field_text.misfits(content, issue, self.settings)):
+            raise texts.TextRejected([Problem(code="field", slot=s, text=t) for s, t in found])
+        now = issue.content and fields.arranged(issue.content, issue, self.settings)
+        content = fields.arranged(content, issue, self.settings)
+        done = texts.edited(now, content, self._ground(issue), self.settings)
         if isinstance(done, MonthlyContent):
             items = {i.id: i for i in issue.items}
             known = month.event_days(issue.content)
@@ -509,8 +519,36 @@ class PeriodicalDesk:
         """`checked` 는 날짜를 자료에서 확인한 글 — 막 쓴 글이면 그것, 고친 글이면 저장된 글."""
         if isinstance(content, MonthlyContent):
             known = month.event_days(issue.content) | month.event_days(checked)
-            return month.with_weeks(content, issue, {i.id: i for i in issue.items}, known)
-        return content
+            content = month.with_weeks(content, issue, {i.id: i for i in issue.items}, known)
+        return fields.arranged(content, issue, self.settings)
+
+    def turn(
+        self, owner: str, issue_id: str, *, base_version: int, layout: IssueLayout
+    ) -> tuple[Issue, list[str]]:
+        """초안을 다른 모양으로 바꾼다. 앞의 글은 호에 남아 있어 되돌리면 그대로 돌아온다."""
+        issue = self._for_person(issue_id, base_version)
+        if layout and not self.settings.field_pages.enabled:
+            raise PeriodicalRejected(LAYOUT_OFF, "layout_off")
+        done, told = fields.turned(issue, layout, self.settings)
+        return (issue if done is issue else self._save(done, owner)), told
+
+    def place_item(
+        self,
+        owner: str,
+        issue_id: str,
+        item: str,
+        *,
+        base_version: int,
+        field: str,
+        tags: Sequence[str] = (),
+        related: Sequence[str] = (),
+    ) -> Issue:
+        """소식의 분야를 옮기고 꼬리표를 단다. 글의 자리는 옮기지 않는다."""
+        issue = self._for_person(issue_id, base_version)
+        done = found_items.placed(issue, item, field, tags, related, self.settings)
+        if done is None:
+            raise PeriodicalNotFound("없는 자료입니다.")
+        return self._save(done, owner)
 
     def confirm(
         self, owner: str, issue_id: str, proposal: str, *, base_version: int, checked: bool
@@ -561,7 +599,7 @@ class PeriodicalDesk:
         """담당자가 넣은 자료 한 건. 링크는 열지 않고 본문은 요약과 수에만 쓴다. 요약하지 못해도
         자료는 담는다."""
         issue = self._for_person(issue_id, base_version)
-        published = found_items.entry_checked(entry, self.settings)
+        published = found_items.entry_checked(entry, self.settings, issue)
         found_items.entered_before(issue, entry)
         with self._claimed(issue_id):
             spending, notices, state = Spending(), [], ""
@@ -732,6 +770,8 @@ class PeriodicalDesk:
             if issue.content is None:
                 raise PeriodicalRejected("아직 글을 쓰지 않았습니다.", "no_content")
         if step.kind == "write":
+            if issue.layout == fields.BY_FIELD:
+                raise PeriodicalRejected(NOT_BY_AI, "layout")
             plan = issue.plan
             if monthly and not (plan and plan.picks and plan.topic):
                 raise PeriodicalRejected("먼저 이달의 핵심과 심층 주제를 골라 주십시오.", "no_plan")
@@ -1182,8 +1222,8 @@ class PeriodicalDesk:
                     f"‘이번 주 한눈에’에서 직접 고친 {kept}줄은 그대로 두었습니다."
                     " 핵심 기사와 맞는지 확인해 주십시오."
                 )
-        fields = {f.id: f.label for f in self.settings.fields}
-        words = {i.id: fields[i.field] for i in issue.items if i.field in fields}
+        labels = {f.id: f.label for f in fields.specs(self.settings, issue)}
+        words = {i.id: labels[i.field] for i in issue.items if i.field in labels}
         content = relations.word_instead(content, words, read, figures)
         if isinstance(content, MonthlyContent):
             content = polish.openings(relations.month_settled(content, read))
