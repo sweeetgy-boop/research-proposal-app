@@ -35,6 +35,7 @@ from tests.periodical_sample import (
     picture,
     said,
     sheet,
+    study_sheet,
 )
 
 NOT_PRINTED = {
@@ -42,8 +43,8 @@ NOT_PRINTED = {
     "id": "칸의 이름", "kind": "종류", "item": "내부 번호", "sources": "내부 번호",
     "by": "사람·AI 표시 — 저장용", "bold": "text 안의 구절", "lane": "설정의 id",
     "field": "설정의 id", "accent": "칸의 이름", "url": "링크 주소", "issue": "재료가 된 호의 id",
-    "where": "이어지는 곳의 종류", "layout": "모양의 이름",
-    "arrows": "모양", "shape": "모양", "tone": "모양",
+    "side": "나라 안팎 — 놓는 자리", "where": "이어지는 곳의 종류", "layout": "모양의 이름",
+    "arrows": "모양", "against": "기준과 견주는 쪽", "shape": "모양", "tone": "모양",
 }  # fmt: skip
 ELSEWHERE = {  # 그 종류의 종이에는 자리가 없는 칸
     "weekly": {"proposal_note", "empty_week"},
@@ -88,6 +89,8 @@ SHEETS = {
     "월간": _monthly,
     "주간·분야 쪽": lambda: field_sheet("weekly"),
     "월간·분야 쪽": lambda: field_sheet("monthly"),
+    "주간·연구 칸": lambda: study_sheet("weekly"),
+    "월간·연구 칸": lambda: study_sheet("monthly"),
 }
 
 
@@ -148,7 +151,9 @@ def test_every_text_field_has_a_mark_in_one_of_the_sheets():
     every = text_fields(PeriodicalSheet) | text_fields(WeeklyContent) | text_fields(MonthlyContent)
     # FieldPage.label 은 나중에 다시 열 때를 위한 저장용 — 찍는 이름은 SheetField.label
     known = {"FieldPage.label"}
-    known |= {f"PeriodicalSheet.{x}" for x in ("numbers", "pages", "see")}  # 소식·칸 id → 수
+    known |= {
+        f"PeriodicalSheet.{x}" for x in ("numbers", "pages", "see", "studies")
+    }  # 소식·칸 id → 수
     assert len(every) > 40 and every - used - known == set()
 
 

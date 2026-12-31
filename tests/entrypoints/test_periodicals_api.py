@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
+import zipfile
 
 import pytest
 
+from rra.composition import build_api
 from rra.config_loader import feature_config
+from rra.domain.models.periodical import Fit
 from rra.domain.models.periodical_settings import PeriodicalSettings
-from tests.entrypoints.test_api import AUTH
-from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+from tests.application.test_periodical_put import ready_file, stored
+from tests.entrypoints.test_api import AUTH, TOKEN
+from tests.entrypoints.test_projects_api import (
+    TODAY,
+    client_for,
+    guest,
+    make_app,
+    make_settings,
+    staff,
+)
 
 BASE = "/v1/periodicals"
 ENTRY = {
@@ -26,6 +38,23 @@ ENTRY = {
 @pytest.fixture
 def app(tmp_path):
     return make_app(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
+
+
+def app_with(tmp_path, old: str, new: str):
+    """설정 한 줄을 바꾼 앱."""
+    made = make_settings(tmp_path, turn_on=("periodicals",))
+    path = tmp_path / "config" / "periodicals.yaml"
+    text = path.read_text("utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), "utf-8")
+    return build_api(made, sse_poll_sec=0.01, today=lambda: TODAY)
+
+
+async def admin(c) -> dict:
+    """관리자로 로그인 — 화면과 같은 길(쿠키와 CSRF 헤더)."""
+    r = await c.post("/v1/session", json={"token": TOKEN})
+    assert r.status_code == 200, r.text
+    return {"X-RRA-CSRF": r.json()["csrf"]}
 
 
 def ok(r, status=200) -> dict:
@@ -96,13 +125,13 @@ async def test_nothing_runs_or_mails_by_itself(tmp_path):
 async def test_switched_off_the_pages_are_gone(tmp_path):
     async with client_for(make_app(tmp_path, turn_off=("periodicals",))) as c:
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is False
-        assert (await c.get(BASE, headers=await staff(c))).status_code == 404
+        assert (await c.get(BASE, headers=await admin(c))).status_code == 404
 
 
 @pytest.mark.parametrize("kind", ["weekly", "monthly"])
 async def test_an_issue_from_finding_to_publishing(app, kind):
     async with client_for(app) as c, client_for(app) as reader:
-        h = await staff(c)
+        h = await admin(c)
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is True
         done = await fixed(c, h, kind)
         assert (done["status"], done["number"], done["editable"]) == ("fixed", 1, False)
@@ -133,22 +162,118 @@ async def test_an_issue_from_finding_to_publishing(app, kind):
         assert (await reader.get(other, headers=g)).status_code == 404  # 고르지 않은 그림
 
 
-async def test_drafts_are_for_staff_only(app):
-    async with client_for(app) as c, client_for(app) as reader, client_for(app) as colleague:
-        one = await made(c, await staff(c))
-        g = await guest(reader)
-        assert ok(await reader.get(BASE, headers=g))["issues"] == []
+WORKING = {
+    *("items", "cost", "job", "cover_work", "picks", "lanes", "problems", "version", "plan"),
+    *("advice", "steps", "compare", "content", "weeks", "made_from", "lowered", "not_names"),
+}
+
+
+async def test_a_switch_lets_staff_read_a_draft_without_the_working_material(tmp_path):
+    app = app_with(tmp_path, "staff_sees_draft: false", "staff_sees_draft: true")
+    async with client_for(app) as c, client_for(app) as reader, client_for(app) as guests:
+        empty = await opened(c, h := await admin(c), "monthly")
+        one = await made(c, h)
+        await staff(reader)
         url = f"{BASE}/{one['id']}"
+        (row,) = ok(await reader.get(BASE))["issues"]  # 글이 없는 호는 읽을 것이 없다
+        assert row["id"] == one["id"] and row["status"] == "draft"
+        assert not {"working", "scheduled"} & set(row)
+        assert (await reader.get(f"{BASE}/{empty['id']}")).status_code == 404
+        seen = ok(await reader.get(url))
+        assert not set(seen) & WORKING and seen["editable"] is False and seen["status"] == "draft"
+        for tail in ("pages", "pdf", "hwpx"):
+            assert (await reader.get(f"{url}/{tail}")).status_code == 200, tail
+        images = [i["url"] for i in one["cover_work"]["images"]]
+        shown = [(await reader.get(u)).status_code for u in images]
+        assert sorted(shown) == [200, 404] and shown[images.index(one["cover"])] == 200
+        for path in (f"{url}/progress", f"{BASE}/periods", f"{BASE}/schedule"):
+            assert (await reader.get(path)).status_code == 403, path
+        assert ok(await reader.get(f"{BASE}/about")) == {"can_make": False}
+        # 공용 계정에게는 없는 호
+        g = await guest(guests)
+        assert ok(await guests.get(BASE, headers=g))["issues"] == []
         for path in (url, f"{url}/pdf", f"{url}/pages", f"{url}/hwpx", one["cover"]):
-            assert (await reader.get(path, headers=g)).status_code == 404, path
-        assert (await reader.get(f"{url}/progress", headers=g)).status_code == 403
-        await staff(colleague, "E2E-0002")  # 다른 직원은 이어서 고칠 수 있다
-        assert ok(await colleague.get(url))["editable"] is True
+            assert (await guests.get(path, headers=g)).status_code == 404, path
+
+
+async def test_staff_read_the_published_one_while_it_is_open_again(app):
+    """다시 고치는 동안에도 전의 확정본이 그대로 보이고, 고치는 글은 어디에도 나가지 않는다."""
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await admin(c)
+        done = await fixed(c, h)
+        await staff(reader)
+        url, at = f"{BASE}/{done['id']}", {"base_version": done["version"]}
+        before = ok(await reader.get(url))
+        assert not set(before) & WORKING
+        again = ok(await c.post(f"{url}/reopen", headers=h, json=at))
+        content = again["content"]
+        content["lead"]["title"]["text"] = "고치는 중인 제목"
+        body = {"base_version": again["version"], "content": content}
+        again = ok(await c.put(f"{url}/content", headers=h, json=body))
+        change = {"base_version": again["version"], "title": "새 표지", "image": "default"}
+        ok(await c.put(f"{url}/cover", headers=h, json=change))
+        assert ok(await reader.get(url)) == before
+        (row,) = ok(await reader.get(BASE))["issues"]
+        assert (row["status"], row["title"], row["cover"]) == (
+            "fixed",
+            done["title"],
+            done["cover"],
+        )
+        assert "working" not in row
+        page = (await reader.get(f"{url}/pages")).text
+        file = await reader.get(f"{url}/hwpx")
+        with zipfile.ZipFile(io.BytesIO(file.content)) as z:
+            words = "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist())
+        for text in (page, words):
+            assert "고치는 중인 제목" not in text and "새 표지" not in text
+        assert (await reader.get(f"{url}/pdf")).status_code == 200
+        assert (await reader.get(f"{url}?edition=2")).status_code == 404
+
+
+async def test_staff_read_nothing_before_it_is_published(app):
+    async with client_for(app) as c, client_for(app) as reader:
+        one = await made(c, await admin(c))
+        await staff(reader)
+        assert ok(await reader.get(BASE))["issues"] == []
+        url = f"{BASE}/{one['id']}"
+        images = [i["url"] for i in one["cover_work"]["images"]]
+        pages = [url, f"{url}/pdf", f"{url}/pages", f"{url}/hwpx", f"{url}?edition=1"]
+        for path in (*pages, *images, f"{url}/images/default"):
+            assert (await reader.get(path)).status_code == 404, path
+        # 초안이 있다는 것도 알리지 않는다 — 아예 없는 호와 같은 답
+        assert (await reader.get(url)).json() == (
+            await reader.get(f"{BASE}/weekly-20200106")
+        ).json()
+
+
+async def test_the_numbers_of_the_source_never_leave_the_server(app):
+    """자료의 수는 서버가 글과 견줄 때만 쓴다 — 응답·쪽·한글 파일 어디에도 목록이 없다."""
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await admin(c)
+        one = await made(c, h)
+        await staff(reader)
+        url, desk = f"{BASE}/{one['id']}", app.state.api_context.services["periodicals"]
+        assert any(i.facts for i in desk.get(one["id"]).items)  # 저장된 것은 그대로다
+        content = json.loads(json.dumps(one["content"]))
+        content["highlights"][0]["body"][0]["text"] = "98765건이 늘었다."
+        body = {"base_version": one["version"], "content": content}
+        bad = await c.put(f"{url}/content", headers=h, json=body)
+        assert bad.status_code == 422
+        assert bad.json()["problems"][0]["text"] == "원문에서 확인되지 않는 숫자: 98765건"
+        found = [bad, await c.post(f"{url}/check", headers=h)]
+        ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
+        for who in (c, reader):
+            found += [await who.get(p) for p in (url, BASE, f"{BASE}/about", f"{url}/pages")]
+        r = await reader.get(f"{url}/hwpx")
+        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+            texts = [z.read(n).decode("utf-8", "ignore") for n in z.namelist()]
+        for text in (*(r.text for r in found), *texts):
+            assert '"facts"' not in text and "쓸 수 있는 수" not in text
 
 
 async def test_a_draft_turns_to_field_pages_and_back(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await made(c, h)
         url = f"{BASE}/{one['id']}"
         assert one["layout"] == "" and one["can_convert"]
@@ -208,9 +333,10 @@ def body_for(tail: str) -> dict:
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
-async def test_every_write_is_refused_to_guests_and_strangers(app):
+@pytest.mark.parametrize("login", [guest, staff])
+async def test_every_write_is_refused_to_everyone_but_the_admin(app, login):
     async with client_for(app) as c, client_for(app) as anon:
-        g = await guest(c)
+        g = await login(c)
         found = writes(app)
         assert len(found) == 28
         for method, path in found:
@@ -219,6 +345,9 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
             more = {"json": body_for(tail), "params": {"base_version": 1}}
             r = await c.request(method, url, headers=g, **more)
             assert r.status_code == 403, (method, path, r.text)
+            for wrong in ({"json": {"no": 1}}, {"content": b"{"}):  # 값이 틀려도 거절이 먼저다
+                r = await c.request(method, url, headers=g, **wrong)
+                assert r.status_code == 403, (method, path, r.text)
             assert (await anon.request(method, url, **more)).status_code in (401, 403), path
         for path in (BASE, f"{BASE}/about", f"{BASE}/weekly-20261207"):
             assert (await anon.get(path)).status_code == 401
@@ -235,7 +364,7 @@ def test_calls_that_ask_ai_are_under_ai(app):
 async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
     app = make_app(tmp_path, turn_on=("periodicals", "periodicals.compare"))
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await made(c, h)
         url = f"{BASE}/{one['id']}"
         assert one["compare"]["enabled"] and one["compare"]["needed"] == 1  # 표지 글
@@ -290,7 +419,7 @@ async def test_about_tells_how_many_pictures_and_how_much(app):
 
 async def test_comparing_is_refused_while_it_is_off(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await made(c, h)
         assert one["compare"] == {"enabled": False, "needed": 0, "rows": []}
         r = await c.post(f"{BASE}/{one['id']}/ai/compare", headers=h, json={})
@@ -299,7 +428,7 @@ async def test_comparing_is_refused_while_it_is_off(app):
 
 async def test_no_answer_names_a_person(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         done = await fixed(c, h)
         url = f"{BASE}/{done['id']}"
         for path in (BASE, url, f"{url}?edition=1", f"{url}/progress", f"{BASE}/about"):
@@ -309,7 +438,7 @@ async def test_no_answer_names_a_person(app):
 
 async def test_conflicts_and_refusals_are_told_apart(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await made(c, h)
         url, now = f"{BASE}/{one['id']}", one["version"]
 
@@ -335,7 +464,7 @@ async def test_conflicts_and_refusals_are_told_apart(app):
 async def test_an_article_pasted_by_hand(app):
     text = "가상 노선의 점검이 최대 90분 걸린다. 비밀스러운 뒷이야기도 있다."
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await opened(c, h)
         url = f"{BASE}/{one['id']}"
         entry = {**ENTRY, "text": text, "base_version": one["version"]}
@@ -365,7 +494,7 @@ async def test_an_article_pasted_by_hand(app):
 
 async def test_a_new_edition_does_not_hide_the_published_one(app):
     async with client_for(app) as c, client_for(app) as reader:
-        h = await staff(c)
+        h = await admin(c)
         done = await fixed(c, h)
         url = f"{BASE}/{done['id']}"
         at = {"base_version": done["version"]}
@@ -381,31 +510,31 @@ async def test_a_new_edition_does_not_hide_the_published_one(app):
         assert (await reader.get(f"{url}?edition=1", headers=g)).status_code == 200
 
 
-async def test_admin_token_only_looks(app):
-    async with client_for(app) as c, client_for(app) as admin:
-        one = await made(c, await staff(c))
-        assert ok(await admin.get(f"{BASE}/about", headers=AUTH))["can_make"] is False
-        url = f"{BASE}/{one['id']}"
-        seen = ok(await admin.get(url, headers=AUTH))
-        assert seen["editable"] is False and seen["content"]
-        for path in (f"{url}/progress", f"{url}/pages", f"{BASE}/periods"):
-            assert (await admin.get(path, headers=AUTH)).status_code == 200, path
-        assert ok(await admin.post(f"{url}/check", headers=AUTH))["problems"] == []
-        at = {"base_version": one["version"]}
-        for method, path in writes(app):
-            if path.endswith("/check"):
-                continue
-            path = path.replace("{issue_id}", one["id"]).replace("{item}", "n1")
-            tail = path.removeprefix(url).removeprefix(BASE)
-            more = {"json": body_for(tail), "params": at}
-            r = await admin.request(method, path, headers=AUTH, **more)
-            assert r.status_code == 403, (method, path, r.text)
-        assert ok(await admin.get(url, headers=AUTH))["version"] == one["version"]
+async def test_the_admin_goes_on_with_an_issue_staff_had_started(app):
+    """전에 직원이 만든 호 — 만든 사람의 값은 권한과 무관하다."""
+    from datetime import date
+
+    desk = app.state.api_context.services["periodicals"]
+    async with client_for(app) as c:
+        h = await admin(c)
+        last = ok(await c.get(f"{BASE}/periods"))["periods"][0]["start"]
+        old, new = desk.open("staff-0123456789ab", "weekly", date.fromisoformat(last))
+        assert new
+        # 여는 것도 있는 호를 준다
+        again = await c.post(BASE, headers=h, json={"kind": "weekly", "day": last})
+        assert again.status_code == 200
+        url = f"{BASE}/{old.id}"
+        body = {**ENTRY, "text": "가상 노선 점검이 90분 걸린다.", "base_version": old.version}
+        got = ok(await c.post(f"{url}/ai/items", headers=h, json=body), 201)
+        at = {"base_version": got["version"]}
+        got = ok(await c.delete(f"{url}/items/{got['entered']}", headers=h, params=at))
+        assert got["items"] == [] and got["editable"] is True
+        assert desk.get(old.id).created_by == "staff-0123456789ab"
 
 
 async def test_a_doubtful_name_stops_the_fixing_on_the_server(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         one = await made(c, h)
         url = f"{BASE}/{one['id']}"
         page = one["content"]
@@ -435,7 +564,7 @@ async def test_one_broken_edition_does_not_hide_the_others(app):
     from rra.application.ports.periodical_store import PeriodicalUnreadable
 
     async with client_for(app) as c, client_for(app) as reader:
-        h = await staff(c)
+        h = await admin(c)
         done = await fixed(c, h)
         at = {"base_version": done["version"]}
         ok(await c.post(f"{BASE}/{done['id']}/reopen", headers=h, json=at))
@@ -495,10 +624,50 @@ def test_running_issues_are_counted_before_a_deploy(tmp_path):
 
 async def test_a_month_tells_fixed_weeks_from_open_drafts(app):
     async with client_for(app) as c:
-        h = await staff(c)
+        h = await admin(c)
         starts = [w["start"] for w in (await opened(c, h, "monthly"))["weeks"]]
         ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": starts[1]}), 201)
         again = await c.post(BASE, headers=h, json={"kind": "monthly", "day": starts[1]})
         weeks = ok(again)["weeks"]
         assert [w["state"] for w in weeks[:3]] == ["none", "draft", "none"]
         assert not any(w["issue"] or w["edition"] for w in weeks)
+
+
+async def test_studies_and_implications_follow_the_same_rule(tmp_path):
+    """연구 칸·시사점도 직원은 확정본만 — 고를 때 적은 것과 자료의 수는
+    아무에게도 가지 않는다 (ADR 0150)."""
+    app = app_with(tmp_path, "  for_new: false\n", "  for_new: false\n  research: true\n")
+    desk = app.state.api_context.services["periodicals"]
+    file = ready_file()
+    fit = Fit(same=True, why="고른 까닭", pro="장점", con="단점")
+    file.studies[0].study.fit = fit
+    was = stored(desk)
+    one, _ = await desk.put("server", file, base_version=was.version)
+    url, working = (
+        f"{BASE}/{one.id}",
+        ("고른 까닭", "장점", "단점", '"fit"', '"results"'),
+    )
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await admin(c)
+        hs = await staff(reader)
+        for tail in ("", "/pdf", "/hwpx", "/pages"):
+            assert (await reader.get(url + tail)).status_code == 404
+        seen = await c.get(url, headers=h)
+        content = ok(seen)["content"]
+        page = next(p for p in content["field_pages"] if p["field"] == "track")
+        assert page["research"]["entries"] and content["implications"]["rows"]
+        assert not [w for w in working if w in seen.text]
+        # 시사점의 "facts" 는 찍는 글이다. 자료의 수는 소식에만 있고 소식에는 그 칸이 없다
+        assert seen.json()["items"] and not [i for i in seen.json()["items"] if "facts" in i]
+        body = {"base_version": one.version, "content": content}
+        assert (await reader.put(f"{url}/content", headers=hs, json=body)).status_code == 403
+        ok(await c.put(f"{url}/content", headers=h, json=body))
+
+        now = desk.get(one.id)
+        number = desk.store.reserve_number(now.id, now.kind)
+        now = now.model_copy(update={"number": number})
+        desk.store.fix(now, b"%PDF", base_version=now.version)
+        seen = await reader.get(url)
+        sheet = ok(seen)["sheet"]
+        assert len(sheet["studies"]) == 2 and sheet["feet"] and sheet["content"]["implications"]
+        assert not [w for w in working if w in seen.text] and "problems" not in seen.json()

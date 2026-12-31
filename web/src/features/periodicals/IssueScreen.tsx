@@ -1,4 +1,4 @@
-/** 한 호 — 확정본은 읽기, 고치는 중인 호는 만들기 화면. 어느 쪽인지는 서버의 응답이 정한다.
+/** 한 호 — 읽기(쪽과 내려받기), 관리자가 고치는 중인 호는 만들기 화면. 어느 쪽인지는 서버의 응답이 정한다.
  *  `?edition=n` 이면 그 판의 확정본이다. */
 import * as React from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -55,11 +55,9 @@ function KeptNote({ id }: { id: string }) {
   );
 }
 
-function Reader({ issue, edition, canMake }: { issue: Issue; edition: number | null; canMake: boolean }) {
+function Reader({ issue, edition }: { issue: Issue; edition: number | null }) {
   const making = isMaking(issue);
-  const draft = making && issue.status === "draft";
-  // 아직 글이 없으면 보일 쪽도 없다
-  const empty = draft && !issue.content;
+  const draft = issue.status === "draft";
   const others = Array.from({ length: issue.published }, (_, i) => i + 1).filter((n) => n !== issue.edition);
   return (
     <div className="space-y-4">
@@ -76,13 +74,13 @@ function Reader({ issue, edition, canMake }: { issue: Issue; edition: number | n
       </div>
       {draft && (
         <p role="status" className="rounded-lg border p-3 text-sm">
-          만드는 중인 호입니다. 이 계정은 보기만 할 수 있습니다. 고치고 확정하는 일은 직원 계정으로 합니다.{empty && " 아직 쓴 글이 없습니다."}
+          확정 전 초안입니다. 확정할 때까지 내용이 바뀔 수 있습니다.
         </p>
       )}
-      {making && !draft && canMake && <KeptNote id={issue.id} />}
-      {!empty && <Files id={issue.id} edition={edition} />}
-      {making && !draft && canMake && <Reopen id={issue.id} version={issue.version} />}
-      {!empty && <Pages src={pagesUrl(issue.id, { edition, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} className="mx-auto max-w-4xl" />}
+      {making && <KeptNote id={issue.id} />}
+      <Files id={issue.id} edition={edition} />
+      {making && <Reopen id={issue.id} version={issue.version} />}
+      <Pages src={pagesUrl(issue.id, { edition, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} className="mx-auto max-w-4xl" />
       {others.length > 0 && (
         <p className="flex flex-wrap gap-3 text-sm">
           다른 판:
@@ -113,7 +111,7 @@ export default function IssueScreen() {
       </Link>
       {(issue.isPending || about.isPending) && <SkeletonBlock lines={6} />}
       <ProblemBanner error={issue.error ?? about.error} onRetry={() => void Promise.all([issue.refetch(), about.refetch()])} />
-      {data && about.data && (isMaking(data) && data.editable && !edition ? <Maker key={data.id} issue={data} about={about.data} /> : <Reader issue={data} edition={edition} canMake={about.data.can_make} />)}
+      {data && about.data && (about.data.can_make && isMaking(data) && data.editable && !edition ? <Maker key={data.id} issue={data} about={about.data} /> : <Reader issue={data} edition={edition} />)}
     </div>
   );
 }

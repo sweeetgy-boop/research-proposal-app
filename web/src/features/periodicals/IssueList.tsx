@@ -2,7 +2,6 @@
 import * as React from "react";
 import { Link, useNavigate } from "react-router";
 import { BookOpen, Plus } from "lucide-react";
-import { useIsAdmin } from "@/auth/useSession";
 import { EmptyState } from "@/components/EmptyState";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +13,7 @@ import { SkeletonBlock } from "@/components/ui/skeleton";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { useAbout, useIssues, useOpenIssue, usePeriods, type About, type BrokenRow, type Kind, type Row } from "./api";
 import { CoverArt } from "./CoverArt";
-import { Schedule } from "./Schedule";
+import { NotifyMe, Schedule } from "./Schedule";
 
 function NewIssue({ about }: { about: About }) {
   const [kind, setKind] = React.useState<Kind>(about.kinds[0]?.id ?? "weekly");
@@ -89,6 +88,7 @@ function IssueCard({ row }: { row: Row }) {
           </span>
           <span className="block text-sm text-muted-foreground">{row.range_label}</span>
           {row.working && <Badge variant="warning">{row.published ? "다시 고치는 중" : row.scheduled ? "자동으로 만든 초안" : "만드는 중"}</Badge>}
+          {row.working === undefined && row.status === "draft" && <Badge variant="warning">확정 전 초안</Badge>}
         </span>
       </Link>
     </li>
@@ -99,8 +99,8 @@ export default function IssueList() {
   const about = useAbout();
   const list = useIssues();
   const [kind, setKind] = React.useState<Kind | "">("");
-  const making = about.data?.can_make === true;
-  const admin = useIsAdmin(); // 만들지는 못해도 예약의 결과는 본다
+  const maker = about.data?.can_make ? about.data : null;
+  const notify = about.data && !about.data.can_make ? about.data.notify : undefined;
   const rows = list.data ?? [];
   const broken = rows.filter((r): r is BrokenRow => r.unreadable === true);
   const issues = rows.filter((r): r is Row => !r.unreadable);
@@ -114,8 +114,9 @@ export default function IssueList() {
       </div>
       <TrendTabs />
       <ProblemBanner error={about.error} onRetry={() => void about.refetch()} />
-      {making && about.data && <NewIssue about={about.data} />}
-      {(making || admin) && <Schedule issues={rows.map((r) => r.id)} />}
+      {maker && <NewIssue about={maker} />}
+      {maker && <Schedule issues={rows.map((r) => r.id)} />}
+      {notify !== undefined && <NotifyMe on={notify} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">지난 호</h2>
         {kinds.length > 1 && (
@@ -136,7 +137,7 @@ export default function IssueList() {
         </p>
       )}
       {list.data && shown.length === 0 && (
-        <EmptyState icon={BookOpen} title="아직 나온 호가 없습니다" description={making ? "위에서 기간을 골라 첫 호를 만들어 보십시오." : "확정한 호가 나오면 여기에 보입니다."} />
+        <EmptyState icon={BookOpen} title="아직 나온 호가 없습니다" description={maker ? "위에서 기간을 골라 첫 호를 만들어 보십시오." : "확정한 호가 나오면 여기에 보입니다."} />
       )}
       {shown.length > 0 && (
         <ul aria-label="지난 호 목록" className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">

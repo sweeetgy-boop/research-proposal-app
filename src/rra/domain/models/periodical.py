@@ -23,11 +23,12 @@ from rra.domain.models.periodical_diagram import ItemId, Measure
 
 IssueKind = Literal["weekly", "monthly"]
 ISSUE_KINDS: tuple[IssueKind, ...] = ("weekly", "monthly")
-IssueLayout = Literal["", "fields6"]  # fields6: 분야마다 한 쪽
+# fields6: 분야마다 한 쪽. research6: 거기에 연구 칸·쪽 아래 출처·시사점
+IssueLayout = Literal["", "fields6", "research6"]
 IssueStatus = Literal["draft", "fixed"]
 DatePrecision = Literal["day", "month", "year"]
 ISSUE_ID = r"^(?:weekly-\d{8}|monthly-\d{6})$"
-FORMAT = 3  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
+FORMAT = 4  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
 DEFAULT_COVER = "default"  # Cover.image — 기본 표지를 골랐다
 
 IssueId = Annotated[str, Field(pattern=ISSUE_ID)]
@@ -117,6 +118,63 @@ class OtherPlace(_Model):
     url: str = Field(default="", max_length=2000)
 
 
+StudyMethod = Literal["", "수식 계산", "최적화 계산", "모의실험", "실험실 시험", "현장 시험"]
+
+
+class KeyDevice(_Model):
+    """그 소식 기술의 핵심 장치라는 근거 — 기사나 문서와 그 구절. 종이에는 나오지 않는다."""
+
+    device: str = Field(min_length=1, max_length=60)
+    title: str = Field(default="", max_length=300)
+    link: str = Field(default="", max_length=2000)
+    quote: str = Field(default="", max_length=300)
+
+
+class Fit(_Model):
+    """대표 소식과 견준 결과 — 담당자가 고를 때만 보인다."""
+
+    same: bool  # 같은 기술이거나 그 핵심 장치
+    why: str = Field(default="", max_length=200)
+    device: KeyDevice | None = None
+    clear: bool = False  # 결과가 초록에 분명하다
+    pro: str = Field(default="", max_length=200)
+    con: str = Field(default="", max_length=200)
+
+
+class Study(_Model):
+    """연구 칸에 싣는 논문·국가 과제·특허의 서지 — 자료원이 준 값 그대로."""
+
+    kind: Literal["paper", "project", "patent"]
+    side: Literal["world", "home"]
+    # DOI·과제번호·특허의 공개(등록)번호. 겹침을 여기로 본다
+    number: str = Field(min_length=1, max_length=200)
+    org: str = Field(default="", max_length=100)  # 찍는 기관 이름. 출원인이 개인이면 "개인"
+    issue: str = Field(default="", max_length=60)  # 논문의 권(호), 쪽 "9(10), 199"
+    started: date | None = None  # 국가 과제의 연구기간
+    ended: date | None = None
+    # 특허의 상태와 날짜 — 공고일은 등록일이 아니므로 따로 둔다
+    status: Literal["", "opened", "registered"] = ""
+    opened: date | None = None
+    registered: date | None = None
+    announced: date | None = None
+    # 논문의 연구 방법과 그 근거가 된 초록 구절 — 구절이 초록에 그대로 있어야 받는다
+    method: StudyMethod = ""
+    method_basis: str = Field(default="", max_length=300)
+    results: bool = False  # 과제 요약에 결과가 적혀 있다 — 아니면 목표만 쓴다
+    fit: Fit | None = None
+
+    @model_validator(mode="after")
+    def _dated_patent(self) -> Study:
+        """공개·등록이라고 적으려면 바로 그 날짜가 있어야 한다."""
+        if self.kind == "patent" and self.status_day is None:
+            raise ValueError("특허에는 공개 또는 등록 상태와 그 날짜가 있어야 합니다.")
+        return self
+
+    @property
+    def status_day(self) -> date | None:
+        return {"opened": self.opened, "registered": self.registered}.get(self.status)
+
+
 class NewsItem(_Model):
     """저장하는 소식 한 건 — 제목·매체·날짜·링크·우리말 요약과 `facts` 뿐이다.
 
@@ -136,6 +194,8 @@ class NewsItem(_Model):
     tags: list[Key] = Field(default_factory=list, max_length=5)
     related: list[Key] = Field(default_factory=list, max_length=5)
     title: str = Field(min_length=1, max_length=1000)
+    short_title: str = Field(default="", max_length=60)  # 쪽 아래 출처에 — 비면 매체와 날짜만
+    study: Study | None = None  # Issue.studies 에만
     outlet: str = Field(default="", max_length=300)
     published: SourceDate
     url: str = Field(default="", max_length=2000)
@@ -145,6 +205,9 @@ class NewsItem(_Model):
     # 찾은 자료의 글에 있던 내세우는 말과 기관 이름 — 글에 없던 말인지 알리는 데만 쓴다. 직접 넣은
     # 기사는 담지 않는다
     terms: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=30)
+    # 자료가 하기로 했다고 한 일과 이미 했다고 한 일의 낱말("고시") — `periodical_ahead`
+    ahead: list[Annotated[str, Field(max_length=20)]] = Field(default_factory=list, max_length=60)
+    done: list[Annotated[str, Field(max_length=20)]] = Field(default_factory=list, max_length=60)
     retitled: bool = False  # 담당자가 제목에서 말을 뺐다 — 다시 찾아도 고친 제목을 둔다
     title_before: str = Field(default="", max_length=1000)  # 빼기 전의 제목. 사람 이름은 ○○○
     # 확정한 주간호에서 온 소식의 무게 — 2 그 주의 핵심 기사, 1 '이번 주 한눈에', 0 나머지
@@ -344,12 +407,15 @@ class Issue(_Model):
     as_of: str = Field(default="", max_length=40)
     lanes: list[LaneResult] = Field(default_factory=list, max_length=20)
     items: list[NewsItem] = Field(default_factory=list, max_length=2000)
+    # 연구 칸의 자료 — 소식 고르기에 섞이지 않게 따로. 번호는 items 와 이어 센다(next_item)
+    studies: list[NewsItem] = Field(default_factory=list, max_length=200)
     next_item: int = Field(default=1, ge=1)
     picks: list[ItemId] = Field(default_factory=list, max_length=1000)
     lead: ItemId | Literal[""] = ""  # 핵심 기사로 고른 소식. 비우면 AI 가 고른다
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
-    shelved: Content | None = None  # 다른 모양으로 쓴 글 — 모양을 되돌리면 이것이 돌아온다
+    # 다른 모양으로 쓴 글 — 모양을 되돌리면 그것이 돌아온다
+    shelves: dict[IssueLayout, Content] = Field(default_factory=dict)
     compared: list[Compared] = Field(default_factory=list, max_length=3000)
     not_names: list[NotAName] = Field(default_factory=list, max_length=500)
     # 월간에만
@@ -361,9 +427,24 @@ class Issue(_Model):
     text_cost_usd: float = Field(default=0, ge=0)
     unpriced_calls: int = Field(default=0, ge=0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _one_shelf(cls, data: object) -> object:
+        """판 3까지는 모양이 둘이라 다른 모양의 글을 `shelved` 하나에 두었다."""
+        if isinstance(data, dict) and "shelved" in data:
+            data = dict(data)
+            if (old := data.pop("shelved")) is not None:
+                data["shelves"] = {"" if data.get("layout") else "fields6": old}
+        return data
+
     @property
     def kind(self) -> IssueKind:
         return self.period.kind
+
+    @property
+    def known(self) -> dict[str, NewsItem]:
+        """글이 가리킬 수 있는 자료 모두 — 소식과 연구."""
+        return {i.id: i for i in (*self.items, *self.studies)}
 
     @property
     def cleared(self) -> frozenset[str]:
@@ -380,7 +461,9 @@ class Overflow(_Model):
     주간 `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` · `lead.meaning`.
     월간 `flow` · `flow.<그 주의 첫날>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
     `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`.
-    분야 한 쪽 `fields.<분야>.summary|figure|main|diagram|others.<id>|elsewhere|meaning`."""
+    분야 한 쪽 `fields.<분야>.summary|figure|main|diagram|others.<id>|elsewhere|meaning|research`.
+    연구 칸의 한 건 `….research.<id>`(주간 3쪽은 `lead.research`), 시사점 `implications` ·
+    `implications.<id>`."""
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이

@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { codeOf, problemText, useAsOf, useDropItem, useKeepWeeks, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { codeOf, problemText, useAsOf, useDropItem, useKeepWeeks, useEnter, useJobAction, usePicks, useWeeks, type Entry, type Item, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
@@ -196,25 +196,31 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
   );
 }
 
-function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy: boolean }) {
+/** 이 호의 재료 — 실은 소식과 직접 넣은 자료. 처음에는 닫혀 있다. 직접 넣은 것은 지우고, 앱이 찾은 것은 싣지 않게 한다 */
+function Used({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
   const drop = useDropItem(issue.id);
-  const rows = issue.items.filter((i) => i.origin === "entered");
+  const pick = usePicks(issue.id);
+  const rows = issue.items.filter((i) => i.origin === "entered" || issue.picks.includes(i.id));
   if (!rows.length) return null;
+  const remove = ({ id, origin }: Item) =>
+    origin === "entered"
+      ? drop.mutate({ item: id, base_version: issue.version })
+      : pick.mutate({ base_version: issue.version, picks: issue.picks.filter((p) => p !== id), lead: issue.lead === id ? "" : issue.lead });
   return (
-    <Card className="space-y-2 p-4">
-      <h3 className="font-bold">직접 넣은 자료 {rows.length}건</h3>
-      <ul className="divide-y" aria-label="직접 넣은 자료">
+    <details className="rounded-lg border bg-card p-4">
+      <summary className="min-h-8 cursor-pointer font-bold">만드는 데 쓴 자료 {rows.length}건</summary>
+      <ul className="divide-y" aria-label="만드는 데 쓴 자료">
         {rows.map((i) => (
           <li key={i.id} id={enteredId(i.id)} tabIndex={-1} className="flex items-start justify-between gap-3 py-3">
-            <ItemText item={i} about={about} />
-            <Button size="sm" variant="ghost" disabled={busy || drop.isPending} aria-label={`빼기 — ${i.title}`} onClick={() => drop.mutate({ item: i.id, base_version: issue.version })}>
+            <ItemText item={i} />
+            <Button size="sm" variant="ghost" className="shrink-0" disabled={busy || drop.isPending || pick.isPending} aria-label={`빼기 — ${i.title}`} onClick={() => remove(i)}>
               빼기
             </Button>
           </li>
         ))}
       </ul>
-      <Refused error={drop.error} />
-    </Card>
+      <Refused error={drop.error ?? pick.error} />
+    </details>
   );
 }
 
@@ -303,7 +309,7 @@ export function FindStep(props: StepProps) {
         )}
       </Card>
       <EntryForm {...props} />
-      <Entered issue={issue} about={about} busy={busy} />
+      <Used issue={issue} busy={busy} />
       <Act why={issue.items.length === 0 && "먼저 자료를 찾거나 직접 넣어 주십시오."} onClick={() => goTo("pick")}>
         다음: {issue.steps.find((s) => s.key === "pick")?.label}
       </Act>

@@ -32,15 +32,16 @@ from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_polish as polish
+from rra.domain.rules import periodical_proper as proper
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
 
-Action = Literal["see_fixed", "see_draft", "make"]
+Action = Literal["see_fixed", "make"]
 _ALLOWED: dict[Action, tuple[str, ...]] = {
     "see_fixed": ("guest", "staff", "admin"),
-    "see_draft": ("staff", "admin"),
-    "make": ("staff",),  # 만들기·고치기·확정·다시 고치기 — 관리자 토큰은 보기만
+    "make": ("admin",),  # 만들기·고치기·확정·다시 고치기와 작업용 읽기 — 직원은 보기만
 }
+COMMAND_OWNER = "server"  # 서버 컴퓨터의 명령(`rra periodicals put`)이 고친 호의 `updated_by`
 SCHEDULE_OWNER = "schedule"  # 예약 실행이 만든 호의 `created_by` — 어느 사람의 소유자 키도 아니다
 
 FIXED = "확정한 호입니다. 고치려면 [다시 고치기]를 눌러 주십시오."
@@ -65,6 +66,17 @@ NO_PICTURES_LEFT = (
 
 def allows(who: Principal, action: Action) -> bool:
     return who.kind in _ALLOWED[action]
+
+
+def reads_draft(who: Principal, issue: Issue, cfg: PeriodicalSettings) -> bool:
+    """만드는 사람이 아닌데도 확정 전 초안을 읽는가 — 완성된 쪽과 내려받기만. 한 번이라도 확정한
+    호는 다시 고치는 동안에도 확정본을 읽고, 아직 글이 없는 호는 읽을 것이 없다."""
+    return (
+        cfg.staff_sees_draft
+        and who.kind == "staff"
+        and not issue.published
+        and issue.content is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,11 @@ def picked(issue: Issue) -> list[NewsItem]:
     return sorted((i for i in issue.items if i.id in order), key=lambda i: order[i.id])
 
 
+def basis(issue: Issue) -> list[NewsItem]:
+    """글을 견줄 자료 모두 — 고른 소식과 연구 칸의 자료."""
+    return [*picked(issue), *issue.studies]
+
+
 def next_number(taken: Mapping[int, str], issue_id: str) -> int:
     """이 호의 호수 — 이미 잡은 번호가 있으면 그것, 없으면 가장 큰 번호의 다음."""
     own = [n for n, owner in taken.items() if owner == issue_id]
@@ -162,7 +179,7 @@ def text_problems(issue: Issue) -> list[Problem]:
     if content is None:
         return [Problem(code="no_content", text="아직 글을 쓰지 않았습니다.")]
     out = _Problems(layout.slots(content))
-    picks = set(issue.picks)
+    picks = {*issue.picks, *(i.id for i in issue.studies)}
     for slot, text, sources in layout.sentences_of(content):
         if not text:
             continue
@@ -183,7 +200,8 @@ def text_problems(issue: Issue) -> list[Problem]:
         out.need("lead.body", lead.body)
         out.need("lead.diagram", lead.diagram)
         out.need("lead.figure", lead.figure.measure.value or lead.figure.word)
-        out.need("lead.meaning", lead.meaning.sentences)
+        if issue.layout != fields.STUDIED:
+            out.need("lead.meaning", lead.meaning.sentences)
     else:
         deep = content.deep
         out.need("flow", any(w.lines for w in content.flow.weeks))
@@ -198,6 +216,8 @@ def text_problems(issue: Issue) -> list[Problem]:
                 out.need(slot, note.title.text and note.body)
         if month_parts.other_topic(content, issue.plan):
             out.add("other_topic", "deep.title", OTHER_TOPIC)
+        if issue.layout == fields.STUDIED:
+            out.need("implications", content.implications and content.implications.rows)
         for p in content.proposals:
             out.need(f"proposals.{p.id}", p.title and p.basis and p.work and p.use)
     for row in content.news:
@@ -215,7 +235,7 @@ def fix_problems(
 ) -> list[Problem]:
     """확정할 수 없는 까닭 모두. 비면 확정할 수 있다."""
     out = text_problems(issue)
-    base = texts.ground(picked(issue), cfg, content=issue.content)
+    base = texts.ground(basis(issue), cfg, content=issue.content)
     skip = {(p.code, p.slot) for p in out} | {
         ("unknown_source", p.slot) for p in out if p.code == "dropped_source"
     }
@@ -260,13 +280,14 @@ def title_suggested(cover: Cover) -> bool:
 def _suspects(issue: Issue) -> Iterator[tuple[str, str, list[SeenName]]]:
     """(자리, 글, 사람 이름으로 보이는 말) — 종이에 찍히는 글과 마지막 쪽의 출처 줄 모두. 직접 넣은
     기사는 고르기만 했어도 본다. 출처의 자리는 `items.<번호>`."""
-    printed = texts.cited_items(issue.content) & set(issue.picks)
+    printed = texts.cited_items(issue.content) & {i.id for i in basis(issue)}
     rows = texts.every_text(issue.content, issue.cover)
     rows += [
         (f"items.{i.id}", text)
-        for i in issue.items
+        for i in issue.known.values()
         if i.id in printed or i.origin == "entered" and i.id in issue.picks
-        for text in (i.title, i.outlet)
+        for text in (i.title, i.outlet, i.short_title, i.study.org if i.study else "")
+        if text
     ]
     for slot, text in rows:
         if seen := texts.seen_names(slot, text):
@@ -313,7 +334,7 @@ def nearly_empty(content: Content | None) -> bool:
     return not (main.title.text and main.body)
 
 
-def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
+def thin(content: Content, cfg: PeriodicalSettings, studied: bool = False) -> list[str]:
     """구성이 모자란 곳. 자료가 적은 때도 있으므로 막지 않는다."""
     own = cfg.weekly if isinstance(content, WeeklyContent) else cfg.monthly
     out = []
@@ -329,16 +350,16 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
     if isinstance(content, WeeklyContent):
         if not content.lead.figure_note:
             empty.append("핵심 기사 큰 숫자의 설명")
-        if not content.lead.meaning.heading:
+        if not studied and not content.lead.meaning.heading:
             empty.append("우리 연구원에 주는 의미의 제목")
     else:
         deep = content.deep
         few("심층 주제의 단계", len(deep.stages), cfg.monthly.stages)
         few("심층 주제의 도해", len(deep.diagrams), cfg.monthly.diagrams)
         few("심층 주제의 짧은 글", len(deep.notes), cfg.monthly.notes)
-        if not content.insights:
+        if not studied and not content.insights:
             out.append("시사점이 없습니다.")
-        if not content.proposals:
+        if not studied and not content.proposals:
             out.append("과제 제안이 없습니다.")
         if (n := len(content.proposals)) > cfg.monthly.proposals:
             out.append(
@@ -365,13 +386,30 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
         out.append(gone)
     out += [f"그 주의 핵심 소식 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:
-        out += thin(content, cfg) + field_text.advice(issue, cfg)
+        out += thin(content, cfg, issue.layout == fields.STUDIED) + field_text.advice(issue, cfg)
     names = layout.slots(content) if content is not None else {}
     base = texts.ground(picked(issue), cfg, content=issue.content)
+    written = [
+        (names.get(slot) or _COVER.get(slot, "글"), text)
+        for slot, text in texts.every_text(content, issue.cover)
+    ]
+    written += [
+        ("쪽 아래 출처의 짧은 제목", i.short_title)
+        for i in basis(issue)
+        if i.short_title not in i.title
+    ]
+    written += [("연구 칸의 기관 이름", i.study.org) for i in issue.studies if i.study]
+    out += proper.notices(written, cfg.proper_names)
     out += [
         f"{names.get(slot) or _COVER.get(slot, '글')}: 자료에서 찾지 못한 말입니다(‘{word}’)."
         " 맞는지 확인해 주십시오."
         for slot, word in texts.unsupported(content, issue.cover, base)
+    ]
+    whole = texts.ground(basis(issue), cfg, content=content)
+    out += [
+        f"{names.get(slot, '글')}: 자료의 요약에는 앞으로의 일로 적혀 있습니다(‘{word}’)."
+        " 이미 한 일인지 원문에서 확인해 주십시오."
+        for slot, word in texts.maybe_ahead(content, whole)
     ]
     if isinstance(content, WeeklyContent) and (written := content.lead.title.sources):
         if issue.lead and issue.lead not in written:
@@ -502,5 +540,9 @@ def confirmed(issue: Issue, slot: str, checked: bool) -> Content | None:
         return content.model_copy(update={"lead": lead})
     if slot == "insights":
         return content.model_copy(update={"insights_checked": checked})
+    if content.implications and slot.startswith("implications."):
+        rows = [done if r.id == found.id else r for r in content.implications.rows]
+        implied = content.implications.model_copy(update={"rows": rows})
+        return content.model_copy(update={"implications": implied})
     rows = [done if p.id == found.id else p for p in content.proposals]
     return content.model_copy(update={"proposals": rows})

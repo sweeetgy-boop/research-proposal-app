@@ -1911,4 +1911,4 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 ### 4.50 주간·월간 정기 보고서 (2026-12-31, ADR 0147)
 - 배치: 모양 `domain/models/periodical*`, 규칙 `domain/rules/periodical_{period,items,numbers,names,colors,layout,month,text,flow}`, 포트 `application/ports/periodical_{store,source,writer,cover,print,schedule}`,
   흐름 `application/services/periodical_desk.py`, 보관함 `adapters/periodicals/`, 조립 `compose_ext/periodicals.py`·`_periodical_parts.py`, 주소 `entrypoints/api/ext/periodicals.py`.
-- 과제 폴더와 무관하다(`NEEDS_PROJECTS = False`). 버튼(`start`)과 예약(`do`)이 같은 걸음을 밟는다. 계약은 `docs/contracts/periodicals.md`.
+- 과제 폴더와 무관하다(`NEEDS_PROJECTS = False`). 버튼(`start`)과 예약(`do`)이 같은 걸음을 밟는다. 만들기·고치기·확정은 관리자 토큰만, 나머지는 확정본 읽기만(`entrypoints/api/gated.py` 가 값을 읽기 전에 거절). 계약은 `docs/contracts/periodicals.md`.

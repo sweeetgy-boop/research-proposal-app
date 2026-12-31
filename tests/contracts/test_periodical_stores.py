@@ -269,7 +269,8 @@ def test_an_older_app_only_reads_an_issue_with_field_pages(files):
 
     made = field_sheet().content
     one = week(layout="fields6", items=[news(1), news(2)], picks=["n1"], content=made)
-    files.create(one.model_copy(update={"shelved": made.model_copy(update={"field_pages": []})}))
+    rows = made.model_copy(update={"field_pages": []})
+    files.create(one.model_copy(update={"shelves": {"": rows}}))
     data = json.loads((files.root / W1 / "issue.json").read_text())
     seen, may_save = old.old_read(data)
     assert not may_save and seen.id == W1 and [i.id for i in seen.items] == ["n1", "n2"]
@@ -390,3 +391,15 @@ def test_a_scheduled_run_counts_as_work_between_its_steps(tmp_path):
     assert active_issues(root) == ["schedule"]
     claim.release()
     assert active_issues(root) == []
+
+
+def test_a_draft_is_kept_aside_before_it_is_replaced(store):
+    first, _ = store.create(week(lead="n1"))
+    store.keep_draft(W1, base_version=first.version)
+    second = store.save(first.model_copy(update={"lead": "n2"}), base_version=first.version)
+    assert store.draft(W1, first.version) == first and store.get(W1) == second
+    with pytest.raises(PeriodicalConflict):
+        store.keep_draft(W1, base_version=first.version)
+    with pytest.raises(PeriodicalNotFound):
+        store.draft(W1, second.version)
+    assert store.ids() == [W1]

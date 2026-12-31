@@ -25,7 +25,8 @@ ARGS = [
     "--disable-sync",
     "--no-first-run",
 ]
-# 넘친 칸 — 쪽 본문의 아래끝(바닥글 위 24), 오른쪽 여백(90), 한 줄이어야 하는 글, 칸보다 넓은 큰 글,
+# 넘친 칸 — 본문의 아래끝(바닥글 위 24·쪽 아래 출처 위 12), 오른쪽 여백(90), 한 줄이어야 하는
+# 글, 칸보다 넓은 큰 글,
 # 도해 밖으로 나간 글. 1px 까지는 봐준다
 MEASURE = """() => {
   const over = new Map(), longest = new Map(), BOX = '.card,.sources,.box';
@@ -66,7 +67,8 @@ MEASURE = """() => {
     }
     const body = page.querySelector('[data-end]');
     if (!body || !foot) continue;
-    const limit = foot.getBoundingClientRect().top - 24;
+    const feet = page.querySelector('.feet');  // 쪽 아래 출처가 있으면 그 줄이 끝이다
+    const limit = (feet || foot).getBoundingClientRect().top - (feet ? 12 : 24);
     // 줄일 수 있는 글 칸 가운데 가장 긴 것 — 도해·출처·안내와 다른 칸을 품은 칸은 뺀다
     let tall = 0, most = '';
     for (const el of body.querySelectorAll('[data-slot]')) {

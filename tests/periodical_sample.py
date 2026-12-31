@@ -20,6 +20,15 @@ from rra.domain.models.periodical_content import (
     DeepArticle,
     FieldPage,
     Highlight,
+    Implication,
+    Implications,
+    ImpliedFact,
+    InfoBar,
+    InfoCard,
+    InfoFigure,
+    Infographic,
+    InfoSide,
+    InfoStep,
     LeadArticle,
     MonthFlow,
     MonthlyContent,
@@ -27,10 +36,12 @@ from rra.domain.models.periodical_content import (
     NoteBlock,
     PastNews,
     ProjectProposal,
+    Research,
     SeenElsewhere,
     Sentence,
     Stage,
     StageCase,
+    StudyEntry,
     WeeklyContent,
     WeekRow,
 )
@@ -44,7 +55,15 @@ from rra.domain.models.periodical_diagram import (
     Side,
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
-from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField, SheetGap, SheetSource
+from rra.domain.models.periodical_sheet import (
+    PeriodicalSheet,
+    SheetField,
+    SheetFoot,
+    SheetGap,
+    SheetSource,
+    SheetStudy,
+)
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules.periodical_period import period_of, weeks_of
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
@@ -224,3 +243,60 @@ def field_sheet(kind: str = "weekly", sources: int = 2) -> PeriodicalSheet:
         gaps=[SheetGap(lane="patent", label="빈 분야", text="없음")],
         sources=listed, lane_labels={}, field_labels={}, empty_week="",
     )  # fmt: skip
+
+
+def info_box() -> Infographic:
+    """인포그래픽 — 값의 막대와 기준에 견준 막대, 단계, 큰 수, 아래의 견줌."""
+
+    def of(value: str, unit: str, item: str = "n1") -> BigFigure:
+        return BigFigure(item=item, measure=Measure(value=value, unit=unit))
+
+    return Infographic(
+        title="지어낸 견줌", subtitle="작은 제목", caution="지어낸 조건의 결과다.",
+        cards=[
+            InfoCard(id="c1", tag="갈래", title=said("단계", "n1", "n2"),
+                     steps=[InfoStep(label="물", note="처음"), InfoStep(label="얼음", note="끝")],
+                     figures=[InfoFigure(figure=of("7", "%"), after="넘게",
+                                         label=said("설명", "n1"))],
+                     body=[said("글", "n1", "n2")]),
+            InfoCard(id="c2", tag="갈래", title=said("값", "n1"), bars=[
+                InfoBar(label="하나", figure=of("20", "개")),
+                InfoBar(label="둘", figure=of("50", "개"), strong=True)]),
+            InfoCard(id="c3", tag="갈래", title=said("비율", "n1"), bars=[
+                InfoBar(label="기준 쪽", against="base"),
+                InfoBar(label="견준 쪽", figure=of("25", "%"), against="more", strong=True)]),
+        ],
+        sides=[InfoSide(id="v1", title=said("나음", "n1"), body=[said("글", "n1")]),
+               InfoSide(id="v2", better=False, title=said("못함", "n2"), body=[said("글", "n1")])],
+    )  # fmt: skip
+
+
+def study_sheet(kind: str = "weekly") -> PeriodicalSheet:
+    """연구 칸·쪽 아래 출처(·시사점)가 있는 모양 (ADR 0150)."""
+    base = field_sheet(kind)
+    entries = [
+        StudyEntry(id=f"e{n}", item=f"n{n}", title=said("연구", f"n{n}"),
+                   body=[said("글", f"n{n}")]) for n in (1, 2)
+    ]  # fmt: skip
+    made = base.content.model_copy(deep=True)
+    made.field_pages[0].meaning = None
+    made.field_pages[0].research = Research(topic="" if kind == "weekly" else "주제",
+                                            entries=entries)  # fmt: skip
+    made.field_pages[1].infographic = info_box()
+    if kind == "weekly":
+        made.lead.meaning = AiProposal(id="meaning")
+        made.lead.research = Research(entries=entries)
+    else:
+        made.insights, made.proposals = [], []
+        fact = ImpliedFact(label="국내", text=said("사실", "n1"))
+        row = Implication(id="i1", title="제목", facts=[fact, fact], reading="해석")
+        made.implications = Implications(lead="앞글", point="굵은 글", rows=[row])
+    pages = [*range(2, base.fields[0].page + 1)]
+    if kind == "monthly":
+        pages.append(fields.ideas_page(made))
+    return base.model_copy(update={
+        "content": made, "layout": "research6", "meaning_heading": "",
+        "studies": {"n1": SheetStudy(side="world", label="종류", line="기관"),
+                    "n2": SheetStudy(side="home", label="종류", line="기관")},
+        "feet": {n: [SheetFoot(number=n, text="가상신문")] for n in pages},
+    })  # fmt: skip

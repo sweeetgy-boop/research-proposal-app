@@ -2,6 +2,8 @@
 # 끄면(enabled: false) /v1/periodicals 아래는 404, /healthz features.periodicals 는 false.
 # 2026-12-31 소유자 지시로 켰다. 월간은 따로 켜고 끈다(monthly.enabled). 예약(schedule)과 견주기(compare)는 꺼 둔다.
 enabled: true
+# 직원은 확정본만 읽고 내려받는다(2026-12-31 소유자 결정). 만들기·고치기·확정은 관리자. true 면 직원이 확정 전 초안의 쪽도 읽는다
+staff_sees_draft: false
 masthead: 철도 연구동향
 department: 철도연구원 기술연구처
 
@@ -38,6 +40,11 @@ home_names:
   Incheon: 인천 도시철도
   Gwangju: 광주 도시철도
   Daejeon: 대전 도시철도
+
+# 정식 이름 → 쓰지 않는 줄임말. AI 글에서는 정식 이름으로 바꾸고 사람이 쓴 글이면 알린다. 기사의 원래
+# 제목은 그대로 둔다. 우리 부서 "철도연구원" 은 줄임말이 아니다
+proper_names:
+  한국철도기술연구원: [한국 철도기술연구원, 철도기술연구원, 한국철도연, 철도연, 철기연]
 
 # 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름(compose_ext/_periodical_sources),
 # options 는 그 어댑터가 읽는다(모르는 칸이면 시작할 때 오류). 새 주소는 security.yaml allowed_domains 에도 적는다.
@@ -246,6 +253,7 @@ schedule:                   # 예약 실행 — 한국 시간. 기간이 끝난 
   retry_minutes: 5
   limit_minutes: 60         # 한 차례의 시간 상한
   wait_minutes: 60          # 백업·배포가 돌고 있으면 이만큼까지 기다렸다가 시작한다
+  staff_notices: false      # 초안 알림을 직원도 받는가 — false 면 관리자에게만 간다(전에 켠 기록은 남는다)
 
 text:
   sentence_chars: 120

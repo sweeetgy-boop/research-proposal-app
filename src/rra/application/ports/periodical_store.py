@@ -57,6 +57,14 @@ class PeriodicalStorePort(Protocol):
 
     def save(self, issue: Issue, *, base_version: int) -> Issue: ...
 
+    def keep_draft(self, issue_id: str, *, base_version: int) -> None:
+        """지금 초안을 그 버전의 이름으로 따로 남긴다 — 통째로 바꾸기 전에. 이미 있으면 그대로."""
+        ...
+
+    def draft(self, issue_id: str, version: int) -> Issue:
+        """남겨 둔 초안. 없으면 `PeriodicalNotFound`."""
+        ...
+
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         """호수를 매기고(이미 있으면 그대로) 그 판의 확정본과 PDF 를 남긴 뒤 `fixed` 로 저장한다.
         중간에 죽으면 확정되지 않은 것으로 보인다. PDF 에 호수가 찍히므로 부르는 쪽은 먼저

@@ -10,9 +10,19 @@ from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING
 
 from rra.domain.models.periodical import Issue
-from rra.domain.models.periodical_content import Content, FieldPage, Sentence
+from rra.domain.models.periodical_content import (
+    Content,
+    FieldPage,
+    Implications,
+    MonthlyContent,
+    Research,
+    Sentence,
+    WeeklyContent,
+)
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_fields as fields
+from rra.domain.rules import periodical_infographic as infographic
+from rra.domain.rules import periodical_research as research
 
 if TYPE_CHECKING:
     from rra.domain.rules.periodical_text import _Pass
@@ -68,15 +78,70 @@ def through(do: _Pass, page: FieldPage) -> FieldPage:
             }
         )
         update["meaning"] = do.proposal(slot, meaning) if meaning.sentences else None
+    update["research"] = through_studies(do, at("research"), page.research)
+    update["infographic"] = infographic.through(do, at("infographic"), page.infographic)
     return page.model_copy(update=update)
+
+
+def through_studies(do: _Pass, at: str, box: Research | None) -> Research | None:
+    if box is None:
+        return None
+    rows = [
+        e.model_copy(
+            update={
+                "title": do.one(f"{at}.{e.id}", e.title),
+                "body": do.lines(f"{at}.{e.id}", e.body),
+            }
+        )
+        for e in box.entries
+    ]
+    sources = [e.item for e in rows]
+    topic = do.free(at, box.topic, sources)
+    kept = [e for e in rows if e.title.text or e.body]
+    return box.model_copy(update={"topic": topic, "entries": kept}) if kept else None
+
+
+def through_implications(do: _Pass, own: Implications) -> Implications:
+    """해석과 앞글은 아래 사실들의 출처로 견준다 — 수가 사실에 적힌 것인지는
+    `periodical_research.misfits` 가 본다."""
+    every = research.every_cited(own)
+    rows = []
+    for r in own.rows:
+        at, sources = f"implications.{r.id}", research.cited(r)
+        facts = [
+            f.model_copy(
+                update={"label": do.free(at, f.label, sources), "text": do.one(at, f.text)}
+            )
+            for f in r.facts
+        ]
+        said = {k: do.free(at, getattr(r, k), sources) for k in ("title", "reading")}
+        facts = [f for f in facts if f.text.text]
+        rows.append(do.proposal(at, r.model_copy(update={**said, "facts": facts})))
+    lead = {k: do.free("implications", getattr(own, k), every) for k in ("lead", "point")}
+    return own.model_copy(update={**lead, "rows": rows})
+
+
+def _other_boxes(content: Content, layout: str) -> bool:
+    """이 모양에 없는 칸이 있는가."""
+    if layout == fields.STUDIED:
+        if any(p.meaning for p in content.field_pages):
+            return True
+        if isinstance(content, WeeklyContent):
+            return bool(content.lead.meaning.sentences)
+        return bool(content.insights or content.proposals)
+    if any(True for f in (research.boxes, infographic.boxes) for _ in f(content)):
+        return True
+    return isinstance(content, MonthlyContent) and content.implications is not None
 
 
 def misfits(content: Content, issue: Issue, cfg: PeriodicalSettings) -> Iterator[Found]:
     """저장할 수 없는 것 — 다른 모양의 칸, 모르는 분야, 아직 견줄 수 없는 칸."""
-    by_field = issue.layout == fields.BY_FIELD
-    if content.news if by_field else content.field_pages:
+    by_field = fields.by_field(issue.layout)
+    if (content.news if by_field else content.field_pages) or _other_boxes(content, issue.layout):
         yield "", OTHER_LAYOUT
         return
+    yield from research.misfits(content, issue)
+    yield from infographic.misfits(content, issue)
     known = {f.id for f in fields.specs(cfg, issue)}
     old = {p.field for p in issue.content.field_pages} if issue.content else set()
     for p in content.field_pages:
@@ -94,6 +159,10 @@ def problems(issue: Issue) -> Iterator[Found]:
     """확정을 막는 것. 출처와 확인하지 않은 제안은 `periodical_flow.text_problems` 가 함께 본다."""
     if issue.content is None:
         return
+    yield from research.misfits(issue.content, issue)
+    yield from infographic.misfits(issue.content, issue)
+    yield from research.problems(issue.content)
+    yield from infographic.problems(issue.content)
     main = fields.main_items(issue.content)
     for p in issue.content.field_pages:
         for name, title, body in fields.news_of(p):
@@ -108,17 +177,22 @@ def problems(issue: Issue) -> Iterator[Found]:
             continue
         if fields.picked_in(issue, p.field):
             yield fields.slot(p, "main"), BLANK
-        elif p.meaning or p.summary.text or p.figure.item or p.diagram:
+        elif (
+            p.meaning or p.research or p.infographic or p.summary.text or p.figure.item or p.diagram
+        ):
             yield fields.slot(p, "main"), NO_NEWS
 
 
 def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """막지 않고 알리는 것 — 모자란 칸, 다른 분야의 소식, 분야를 정하지 않은 소식."""
-    if issue.content is None or issue.layout != fields.BY_FIELD:
+    if issue.content is None or not fields.by_field(issue.layout):
         return []
     out = []
-    items = {i.id: i for i in issue.items}
+    items = issue.known
     names = fields.names(issue.content)
+    studied = issue.layout == fields.STUDIED
+    if studied:
+        out += research.advice(issue.content, issue)
     for p in issue.content.field_pages:
         label = p.label or p.field
         if not has_news(p):
@@ -128,7 +202,7 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
         empty = [
             fields.PARTS[part]
             for part, have in (("summary", p.summary.text), ("meaning", p.meaning))
-            if not have
+            if not have and not (studied and part == "meaning")
         ]
         if empty:
             out.append(f"{label}: 비어 있는 칸 — {', '.join(empty)}")

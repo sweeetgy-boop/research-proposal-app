@@ -21,6 +21,8 @@ from rra.adapters.rendering._periodical_html import (
 from rra.adapters.rendering._periodical_sources import SourceLines
 from rra.domain.models.periodical_content import (
     DeepArticle,
+    Implication,
+    Implications,
     MonthFlow,
     MonthlyContent,
     NoteBlock,
@@ -30,6 +32,7 @@ from rra.domain.models.periodical_content import (
 )
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_research as research
 
 
 class DrawSvg(Protocol):
@@ -55,7 +58,8 @@ def month_pages(
             page(sheet, 8, _sources(sheet, lines), top="fill"),
         ]
     made = [*front, *field_pages(sheet, svg, big)]
-    made.append(page(sheet, len(made) + 1, _proposals(sheet, c)))
+    ideas = _implications(sheet, c.implications) if c.implications else _proposals(sheet, c)
+    made.append(page(sheet, len(made) + 1, ideas))
     return [*made, *source_pages(sheet, lines, len(made) + 1)]
 
 
@@ -196,6 +200,29 @@ def _proposals(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
     cards = "".join(_proposal(sheet, p, n) for n, p in enumerate(c.proposals, 1))
     note = f'<p class="notes">{esc(sheet.proposal_note)}</p>' if sheet.proposal_note else ""
     return f'<h2 class="se">{T.PROPOSALS}</h2>{top}{cards}{note}'
+
+
+def _implications(sheet: PeriodicalSheet, own: Implications) -> str:
+    rows = "".join(_implication(sheet, r, n) for n, r in enumerate(own.rows, 1))
+    point = f" <b>{esc(own.point)}</b>" if own.point else ""
+    return (
+        f'<h2 class="se">{research.IMPLICATIONS}</h2>'
+        f'<p class="lead implied" data-slot="implications">{esc(own.lead)}{point}</p>{rows}'
+        f'<p class="implied-note">{esc(sheet.proposal_note)}</p>'
+    )
+
+
+def _implication(sheet: PeriodicalSheet, r: Implication, number: int) -> str:
+    tag = "" if r.checked else f'<span class="tag">{T.AI_TAG}</span>'
+    facts = "".join(
+        f'<div class="fact-line"><b>{esc(f.label)}</b><span>{said(sheet, [f.text])}</span></div>'
+        for f in r.facts
+    )
+    return (
+        f'<div class="implication" data-slot="implications.{r.id}"><div class="number">{number}'
+        f"</div><div><h3>{esc(r.title)}{tag}</h3>{facts}"
+        f'<p class="reading-of box">{esc(r.reading)}</p></div></div>'
+    )
 
 
 def _proposal(sheet: PeriodicalSheet, p: ProjectProposal, number: int) -> str:

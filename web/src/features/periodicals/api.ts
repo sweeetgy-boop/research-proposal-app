@@ -25,7 +25,7 @@ export type NewsRow = Seen<"NewsRow">;
 export type FieldPage = Seen<"FieldPage">;
 export type AiProposal = Seen<"AiProposal">;
 export type NoteBlock = Seen<"NoteBlock">;
-export type Item = Omit<Seen<"NewsItem">, "terms"> & { date_label: string; source_line: string };
+export type Item = Omit<Seen<"NewsItem">, "terms" | "facts"> & { date_label: string; source_line: string };
 export type Problem = Seen<"Problem">;
 export type Job = Seen<"PeriodicalJob">;
 export type Palette = Seen<"Palette">;
@@ -42,14 +42,20 @@ interface Named {
   id: string;
   label: string;
 }
+/** 만들 수 없는 사람에게는 고를 것들을 보내지 않는다 */
+export interface ReadAbout {
+  can_make: false;
+  /** 초안 알림을 받는가 — 서버가 직원에게 허락할 때만 있다 */
+  notify?: boolean;
+}
+/** 만드는 사람(관리자)이 고를 것들 */
 export interface About {
-  can_make: boolean;
+  can_make: true;
   kinds: (Named & { id: Kind; palette: string; strip: Strip })[];
   lanes: Named[];
   fields: Named[];
   sources: (Named & { enabled: boolean })[];
   palettes: Palette[];
-  conditions: Named[];
   /** 주간의 표지 글자가 더 커서 제목 상한이 따로 있다(`cover_title_weekly`) */
   limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; month_proposals: number; /** 분야 쪽에 싣는 그 밖의 소식의 상한 */ field_others?: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
 }
@@ -79,7 +85,7 @@ interface Head {
   subtitle: string;
   cover: string;
 }
-/** `working`(고치는 중인 판이 있다)과 `scheduled`(예약이 만든, 아직 확정한 적 없는 초안)는 직원과 관리자에게만 */
+/** `working`(고치는 중인 판이 있다)과 `scheduled`(예약이 만든, 아직 확정한 적 없는 초안)는 관리자에게만 */
 export type Row = Head & { edition_url: string; working?: boolean; scheduled?: boolean; unreadable?: false };
 /** 읽지 못한 호 — 목록에서 사라지지 않게 */
 export interface BrokenRow {
@@ -178,7 +184,7 @@ export const issueKeys = {
   progress: (id: string) => ["periodicals", "progress", id] as const,
 };
 
-export const useAbout = () => useQuery({ queryKey: issueKeys.about, queryFn: () => request<About>(`${V}/about`), staleTime: 60_000 });
+export const useAbout = () => useQuery({ queryKey: issueKeys.about, queryFn: () => request<About | ReadAbout>(`${V}/about`), staleTime: 60_000 });
 export const useIssues = () => useQuery({ queryKey: issueKeys.list, queryFn: () => request<{ issues: (Row | BrokenRow)[] }>(V), staleTime: 0, select: (d) => d.issues });
 export const usePeriods = (kind: Kind, enabled: boolean) =>
   useQuery({ queryKey: issueKeys.periods(kind), queryFn: () => request<{ periods: PeriodRow[] }>(`${V}/periods?kind=${kind}`), enabled, staleTime: 0, select: (d) => d.periods });
@@ -319,12 +325,12 @@ export interface Scheduled {
   next_at: string | null;
   last: { issue: string; label: string; at: string; result: string; result_label: string; cost_usd: number } | null;
 }
-export const useSchedule = () => useQuery({ queryKey: issueKeys.schedule, queryFn: () => request<{ kinds: Scheduled[]; can_watch: boolean; watching: boolean }>(`${V}/schedule`), staleTime: 0 });
+export const useSchedule = () => useQuery({ queryKey: issueKeys.schedule, queryFn: () => request<{ kinds: Scheduled[] }>(`${V}/schedule`), staleTime: 0 });
 export function useNotify() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (on: boolean) => request<unknown>(`${V}/notify`, { method: "PUT", body: { on } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: issueKeys.schedule }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: issueKeys.about }),
   });
 }
 

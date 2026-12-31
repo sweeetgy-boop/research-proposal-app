@@ -2,8 +2,7 @@
  *  호는 기간마다 하나라 다른 정기 보고서 시험이 쓰지 않는 기간(주간 8번째)을 쓴다. RRA_PERIODICAL_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { expectNoRunWord } from "./helpers";
-import { signIn } from "./helpers-editor";
+import { expectNoRunWord, login as signIn, loginStaff } from "./helpers";
 import { api, make, step, stored } from "./helpers-periodicals";
 import { expectNoInternalIds } from "./helpers-text";
 
@@ -87,20 +86,19 @@ test("원문과 견주기 — 다른 글과 견주지 못한 글을 하나씩 �
   await expect(publish).toBeDisabled();
 });
 
-test("자동으로 만드는 초안 — 다음 시각과 알림 받기", async ({ page }) => {
+test("자동으로 만드는 초안 — 다음 시각은 관리자에게만 보인다", async ({ page, browser }) => {
   await signIn(page);
   await page.goto("/trends/periodicals");
   const box = page.getByRole("region", { name: "자동으로 만드는 초안" });
   await expect(box).toContainText(/주간\s*다음: \d{4}\. \d+\. \d+\. \(월\) 05:30/);
   await expect(box).toContainText(/월간\s*꺼져 있습니다/);
-  const watch = box.getByRole("checkbox", { name: /초안 알림 받기/ });
-  const was = await watch.isChecked();
-  await watch.click();
-  await expect(watch).toBeChecked({ checked: !was });
-  await page.reload();
-  await expect(watch).toBeChecked({ checked: !was });
-  await watch.click(); // 다시 도는 시험을 위해 제자리로
-  await expect(watch).toBeChecked({ checked: was });
   await clean(page);
   await shot(page, "12-자동으로-만드는-초안");
+  const reader = await (await browser.newContext({ locale: "ko-KR" })).newPage();
+  await loginStaff(reader);
+  await reader.goto("/trends/periodicals");
+  await expect(reader.getByRole("heading", { level: 1 })).toBeVisible();
+  await reader.waitForLoadState("networkidle");
+  await expect(reader.getByText(/자동으로 만드는 초안|초안 알림 받기/)).toHaveCount(0);
+  await reader.context().close();
 });

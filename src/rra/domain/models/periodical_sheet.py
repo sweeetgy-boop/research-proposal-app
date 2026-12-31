@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -45,6 +46,21 @@ class SheetField(_Model):
     searched: str = ""  # 찾아본 자료원 한 줄
 
 
+class SheetStudy(_Model):
+    """연구 자료마다 찍는 말."""
+
+    side: Literal["world", "home"]
+    label: str = ""  # "국가 과제"
+    line: str = ""  # "가상대학교 · 2031. 3. 4."
+
+
+class SheetFoot(_Model):
+    """쪽 아래의 출처 한 줄."""
+
+    number: int
+    text: str
+
+
 class PeriodicalSheet(_Model):
     kind: IssueKind
     masthead: str  # 제호
@@ -65,6 +81,8 @@ class PeriodicalSheet(_Model):
     pages: dict[str, int] = Field(default_factory=dict)  # '한눈에' 줄의 id → 이어지는 쪽
     layout: str = ""  # Issue.layout
     fields: list[SheetField] = Field(default_factory=list)
+    feet: dict[int, list[SheetFoot]] = Field(default_factory=dict)  # 쪽 → 그 쪽에서 쓴 출처
+    studies: dict[str, SheetStudy] = Field(default_factory=dict)  # 연구 자료 id → 찍는 말
     see: dict[str, int] = Field(default_factory=dict)  # "lead"·"deep" → 쪽 번호
     related: dict[str, str] = Field(default_factory=dict)  # 소식 id → "전기·차량"
     gaps: list[SheetGap] = Field(default_factory=list)

@@ -11,17 +11,22 @@ from collections.abc import Iterable, Iterator, Sequence
 
 from rra.domain.models.periodical import Issue, IssueLayout, NewsItem
 from rra.domain.models.periodical_content import (
+    AiProposal,
     Content,
     FieldPage,
     MonthlyContent,
     NewsRow,
+    Research,
     SeenElsewhere,
     Sentence,
     WeeklyContent,
 )
 from rra.domain.models.periodical_settings import FieldSpec, PeriodicalSettings
+from rra.domain.rules import periodical_infographic as infographic
+from rra.domain.rules import periodical_research as research
 
 BY_FIELD: IssueLayout = "fields6"
+STUDIED: IssueLayout = "research6"  # 분야마다 한 쪽 + 연구 칸·쪽 아래 출처·시사점 (ADR 0150)
 FIRST_PAGE = {"weekly": 4, "monthly": 6}  # 첫 분야의 쪽
 MEANING = "우리 연구원에 주는 의미"
 PARTS = {
@@ -35,6 +40,11 @@ PARTS = {
 }
 
 
+def by_field(layout: str) -> bool:
+    """분야마다 한 쪽인 모양인가."""
+    return layout in (BY_FIELD, STUDIED)
+
+
 def new_layout(cfg: PeriodicalSettings) -> IssueLayout:
     """지금 새로 만드는 호의 모양."""
     own = cfg.field_pages
@@ -43,7 +53,7 @@ def new_layout(cfg: PeriodicalSettings) -> IssueLayout:
 
 def specs(cfg: PeriodicalSettings, issue: Issue) -> Sequence[FieldSpec]:
     """이 호의 분야 — 이름·차례·찾는 말을 쓰는 곳은 모두 여기로 묻는다."""
-    if issue.layout != BY_FIELD:
+    if not by_field(issue.layout):
         return cfg.fields
     known = {f.id: f for f in cfg.fields}
     return tuple(known[i] for i in cfg.field_pages.fields)
@@ -54,7 +64,7 @@ def arranged[C: (WeeklyContent, MonthlyContent)](
 ) -> C:
     """분야 쪽을 설정의 차례로 놓고, 빠진 분야는 빈 쪽으로 채우고, 이름을 적는다. 설정에 없는
     분야의 쪽은 버리지 않고 뒤에 둔다. 옛 모양의 호는 그대로다."""
-    if issue.layout != BY_FIELD:
+    if not by_field(issue.layout):
         return content
     have = {p.field: p for p in content.field_pages}
     rows = [
@@ -98,7 +108,22 @@ def names(content: Content) -> dict[str, str]:
                     out[slot(p, part, r.id)] = f"{label} {name} {n}번째"
             else:
                 out[slot(p, part)] = f"{label} {name}"
+        out |= study_names(slot(p, "research"), f"{label} 연구", p.research)
+        if own := p.infographic:
+            at, name = slot(p, "infographic"), f"{label} 인포그래픽"
+            out[at] = name
+            out |= {
+                f"{at}.{x.id}": f"{name} {n}번째 칸"
+                for n, x in enumerate((*own.cards, *own.sides), 1)
+            }
     return out
+
+
+def study_names(at: str, name: str, box: Research | None) -> dict[str, str]:
+    if box is None:
+        return {}
+    rows = box.entries
+    return {at: f"{name} 칸"} | {f"{at}.{e.id}": f"{name} {n}번째" for n, e in enumerate(rows, 1)}
 
 
 def news_of(page: FieldPage) -> Iterator[tuple[str, Sentence, Sequence[Sentence]]]:
@@ -116,6 +141,14 @@ def sentences(page: FieldPage) -> Iterator[tuple[str, Sentence]]:
     yield from ((slot(page, "elsewhere"), e.text) for e in page.elsewhere)
     if page.meaning:
         yield from ((slot(page, "meaning"), s) for s in page.meaning.sentences)
+    yield from studies_in(slot(page, "research"), page.research)
+    yield from infographic.sentences(slot(page, "infographic"), page.infographic)
+
+
+def studies_in(at: str, box: Research | None) -> Iterator[tuple[str, Sentence]]:
+    """찍는 연구만 — 두 건보다 적어 빼는 칸의 출처는 번호를 받지 않는다."""
+    for e in research.shown(box):
+        yield from ((f"{at}.{e.id}", s) for s in (e.title, *e.body))
 
 
 # ── 소식 ─────────────────────────────────────────────────
@@ -159,21 +192,55 @@ def main_pages(content: Content) -> dict[str, set[int]]:
 
 
 def turned(issue: Issue, to: IssueLayout, cfg: PeriodicalSettings) -> tuple[Issue, list[str]]:
-    """초안을 다른 모양으로 — (바꾼 호, 알릴 말). 지금 글은 `shelved` 에 그대로 두고, 전에 그
-    모양으로 쓴 글이 있으면 꺼낸다. 없으면 분야별 소식을 그 분야의 쪽으로 옮긴다."""
+    """초안을 다른 모양으로 — (바꾼 호, 알릴 말). 지금 글은 `shelves` 에 그대로 두고, 전에 그
+    모양으로 쓴 글이 있으면 꺼낸다. 없으면 지금 글에서 그 모양에 있는 칸만 옮긴다."""
     if issue.layout == to:
         return issue, []
-    now, before = issue.content, issue.shelved
-    done = issue.model_copy(update={"layout": to, "shelved": now, "content": before})
+    now, before = issue.content, issue.shelves.get(to)
+    shelves = {k: v for k, v in issue.shelves.items() if k != to}
+    if now is not None:
+        shelves[issue.layout] = now
+    done = issue.model_copy(update={"layout": to, "shelves": shelves, "content": before})
     told: list[str] = []
     if before is not None:
         told = [
             "전에 이 모양으로 쓴 글을 다시 꺼냈습니다. 방금까지의 글은 다른 모양에 남아 있습니다."
         ]
     elif now is not None:
-        content, told = _by_field(now, done, cfg) if to == BY_FIELD else (_as_rows(now), [])
+        content = now
+        if by_field(to) and not by_field(issue.layout):
+            content, told = _by_field(now, done, cfg)
+        elif not to:
+            content = _as_rows(now)
+        if STUDIED in (to, issue.layout):
+            content = _own_boxes(content, to == STUDIED)
+        if to == STUDIED:
+            told = [*told, NEW_BOXES]
         done = done.model_copy(update={"content": content})
     return done, told
+
+
+NEW_BOXES = (
+    "‘우리 연구원에 주는 의미’와 과제 제안은 이 모양에 없어 옮기지 않았습니다."
+    " 앞의 글은 다른 모양에 남아 있습니다."
+)
+
+
+def _own_boxes[C: (WeeklyContent, MonthlyContent)](content: C, studied: bool) -> C:
+    """그 모양에 없는 칸을 비운다 — 연구 칸과 시사점은 새 모양에만, 의미와 과제 제안은
+    앞의 모양에만 있다."""
+    gone = {"meaning": None} if studied else {"research": None, "infographic": None}
+    update: dict[str, object] = {
+        "field_pages": [p.model_copy(update=gone) for p in content.field_pages]
+    }
+    if isinstance(content, WeeklyContent):
+        lead = {"meaning": AiProposal(id="meaning")} if studied else {"research": None}
+        update["lead"] = content.lead.model_copy(update=lead)
+    elif studied:
+        update |= {"insights": [], "insights_checked": False, "proposals": []}
+    else:
+        update["implications"] = None
+    return content.model_copy(update=update)
 
 
 def _by_field[C: (WeeklyContent, MonthlyContent)](
@@ -207,7 +274,7 @@ def _seen(content: Content, issue: Issue) -> dict[str, list[SeenElsewhere]]:
     """핵심 기사·심층 주제의 제목을 그 소식의 분야 쪽에 한 줄로."""
     main = content.deep if isinstance(content, MonthlyContent) else content.lead
     where = "deep" if isinstance(content, MonthlyContent) else "lead"
-    items = {i.id: i for i in issue.items}
+    items = issue.known
     field = next((items[i].field for i in main.title.sources if i in items), "")
     if not main.title.text:
         return {}

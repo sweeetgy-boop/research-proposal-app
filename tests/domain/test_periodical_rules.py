@@ -38,6 +38,7 @@ from rra.domain.models.periodical_content import (
     WeekRow,
 )
 from rra.domain.models.periodical_diagram import Bar, Bars, Measure
+from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as items
@@ -670,10 +671,15 @@ def test_what_keeps_an_issue_from_being_fixed():
 
 def test_who_may_do_what():
     guest, staff, admin = (Principal(kind=k, id="x") for k in ("guest", "staff", "admin"))
-    assert flow.allows(guest, "see_fixed") and not flow.allows(guest, "see_draft")
-    assert not flow.allows(guest, "make")
-    assert flow.allows(staff, "see_draft") and flow.allows(staff, "make")
-    assert flow.allows(admin, "see_draft") and not flow.allows(admin, "make")
+    assert all(flow.allows(who, "see_fixed") for who in (guest, staff, admin))
+    assert [flow.allows(who, "make") for who in (guest, staff, admin)] == [False, False, True]
+    draft = issue(content=weekly())
+    on = settings(staff_sees_draft=True)
+    assert not PeriodicalSettings().staff_sees_draft
+    assert flow.reads_draft(staff, draft, on) and not flow.reads_draft(staff, draft, settings())
+    assert not flow.reads_draft(guest, draft, on)
+    for more in ({"published": 1}, {"content": None}):  # 확정본을 읽거나, 읽을 글이 없다
+        assert not flow.reads_draft(staff, draft.model_copy(update=more), on)
 
 
 def test_numbers_go_on_and_stay():

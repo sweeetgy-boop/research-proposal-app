@@ -1,8 +1,8 @@
 /** 정기 보고서를 함께 고칠 때 글을 잃지 않는다 (ADR 0142·0143·0147) — 단추나 안내가 아니라 **서버에 저장된 글**을 견준다.
  *  호는 기간마다 하나라 시험마다 다른 기간을 쓴다(periodicals.spec.ts 는 주간 1·9번째와 월간). 글은 모두 지어낸 것이다. */
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { loginGuest } from "./helpers";
-import { Ime, signIn } from "./helpers-editor";
+import { login as signIn, loginGuest, TOKEN } from "./helpers";
+import { Ime } from "./helpers-editor";
 import { api, bodyOf, job, make, nav, step, stored } from "./helpers-periodicals";
 
 /** 핵심 기사 글의 첫 문장 칸 */
@@ -13,7 +13,7 @@ async function lead(page: Page) {
   return box.getByRole("textbox").first();
 }
 const save = (page: Page) => page.getByRole("button", { name: "저장", exact: true });
-/** 같은 호를 보는 다른 화면 */
+/** 같은 호를 보는 다른 화면 — 고치는 것은 관리자뿐이라 다른 자리의 관리자다 */
 async function colleague(browser: Browser): Promise<Page> {
   const page = await (await browser.newContext({ locale: "ko-KR" })).newPage();
   await signIn(page);
@@ -33,11 +33,17 @@ async function hold(page: Page, what: string) {
 }
 const storage = (page: Page) => page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]));
 const holds = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
-async function login(page: Page, no: string) {
+/** 만료 뒤 화면 안의 로그인 — 사번을 주면 직원, 아니면 관리자 */
+async function back(page: Page, staffNo = "") {
   const box = page.getByRole("dialog", { name: "로그인" });
   await expect(box).toBeVisible();
-  await box.getByRole("tab", { name: "철도연구원 직원(사번)" }).click();
-  await box.getByLabel("사번", { exact: true }).fill(no);
+  if (staffNo) {
+    await box.getByRole("tab", { name: "철도연구원 직원(사번)" }).click();
+    await box.getByLabel("사번", { exact: true }).fill(staffNo);
+  } else {
+    await box.getByRole("button", { name: "관리자" }).click();
+    await box.getByLabel("관리자 접속 토큰").fill(TOKEN);
+  }
   await box.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(box).toBeHidden();
 }
@@ -173,7 +179,7 @@ test("표지 제목·소식 고르기·머리 띠 — 저장하는 동안 바꾼
   expect((await stored(page, id)).picks).toHaveLength(await pick.getByRole("checkbox", { checked: true }).count());
 });
 
-test("접속이 만료돼도 같은 사번이면 이어 쓰고, 다른 사번이나 공용 계정이면 남지 않는다", async ({ page, browser }) => {
+test("접속이 만료돼도 같은 계정이면 이어 쓰고, 직원이나 공용 계정이면 남지 않는다", async ({ page, browser }) => {
   await signIn(page);
   const id = await make(page, 4);
   const MINE = "만료 뒤에도 남을 글이다.";
@@ -192,7 +198,7 @@ test("접속이 만료돼도 같은 사번이면 이어 쓰고, 다른 사번이
   expect(await storage(page)).not.toContain("붙여 넣다 만 본문");
   await expire();
   expect(await holds(page)).toBe(true); // 이 창에만 있는 글이라 닫을 때 붙잡는다
-  await login(page, "E2E-0002");
+  await back(page);
   await step(page, /자료 찾기/);
   await expect(entry.getByLabel("참고할 본문")).toHaveValue("붙여 넣다 만 본문");
   await entry.getByLabel("참고할 본문").fill("");
@@ -205,9 +211,10 @@ test("접속이 만료돼도 같은 사번이면 이어 쓰고, 다른 사번이
   await (await lead(page)).fill(`${first} ${SECRET}`);
   await page.context().clearCookies();
   await save(page).click();
-  await login(page, "E2E-0001");
+  await back(page, "E2E-0001");
   await page.goto(`/trends/periodicals/${id}`);
-  await expect(await lead(page)).toHaveValue(`${first} ${MINE}`);
+  await expect(page.locator("main").getByRole("alert")).toBeVisible(); // 직원에게는 없는 호다
+  await expect(nav(page)).toHaveCount(0);
   expect(await page.content()).not.toContain(SECRET);
   expect(await holds(page)).toBe(false);
 

@@ -25,7 +25,6 @@ const about = (more: object = {}) => ({
   fields: [],
   sources: [],
   palettes: [],
-  conditions: [],
   limits: {},
   ...more,
 });
@@ -51,18 +50,17 @@ const schedule = {
     { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T05:30:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T20:30:00Z", result: "made", result_label: "초안을 만들었습니다", cost_usd: 0.314 } },
     { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", cost_usd: 0 } },
   ],
-  can_watch: true,
-  watching: false,
 };
-const show = (more: object, issues: object[] = [row], plan: object = schedule) => {
-  mockFetch({
+const reader = { can_make: false };
+const show = (more: object | null, issues: object[] = [row], plan: object = schedule) => {
+  const { calls } = mockFetch({
     "/healthz": { status: "ok", features: { periodicals: true } },
-    "/v1/periodicals/about": about(more),
+    "/v1/periodicals/about": more ? about(more) : reader,
     "/v1/periodicals/periods": { periods: [] },
     "/v1/periodicals/schedule": plan,
     "/v1/periodicals": { issues },
   });
-  return renderWithProviders(<IssueList />, { route: "/trends/periodicals" });
+  return { ...renderWithProviders(<IssueList />, { route: "/trends/periodicals" }), calls: () => calls.map((c) => c.url) };
 };
 
 describe("목록", () => {
@@ -74,12 +72,18 @@ describe("목록", () => {
     expect(within(list).getByText("다시 고치는 중")).toBeInTheDocument();
     await expectNoA11yViolations(container);
   });
-  it("그 밖의 사람은 읽기만 한다", async () => {
-    show({ can_make: false }, [{ ...row, working: undefined }]);
+  it("그 밖의 사람은 읽기만 하고, 작업용 자료를 묻지도 않는다", async () => {
+    const { calls } = show(null, [{ ...row, status: "fixed", working: undefined }]);
     await screen.findByRole("list", { name: "지난 호 목록" });
     expect(screen.queryByRole("heading", { name: "새 호 만들기" })).toBeNull();
-    expect(screen.queryByText("다시 고치는 중")).toBeNull();
-    expect(screen.queryByText(/초안 알림 받기/)).toBeNull();
+    expect(screen.queryByText(/다시 고치는 중|확정 전 초안|자동으로 만드는 초안/)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(calls().filter((c) => /periods|schedule/.test(c))).toEqual([]);
+  });
+  it("서버가 초안을 보이기로 하면 확정 전이라고 적는다", async () => {
+    show(null, [{ ...row, published: 0, working: undefined }]);
+    expect(await screen.findByText("확정 전 초안")).toBeInTheDocument();
   });
   it("예약의 다음 시각(한국 시간)과 지난 결과를 보이고, 있는 호로만 잇는다", async () => {
     const { container } = show({}, [{ ...row, published: 0, scheduled: true }]);
@@ -88,7 +92,7 @@ describe("목록", () => {
     expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 05:30, AI 비용 \$0\.31\)/);
     expect(box).toHaveTextContent(/꺼져 있습니다.*2031년 2월 — 끝내지 못했습니다/);
     await waitFor(() => expect(within(box).getAllByRole("link")).toHaveLength(1));
-    expect(within(box).getByRole("checkbox", { name: /초안 알림 받기/ })).not.toBeChecked();
+    expect(screen.queryByRole("checkbox")).toBeNull(); // 관리자에게는 켜지 않아도 간다
     const list = await screen.findByRole("list", { name: "지난 호 목록" });
     expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
     await expectNoA11yViolations(container);
@@ -100,7 +104,8 @@ describe("목록", () => {
     expect([await bold(/비용 상한에 닿아/), await bold(/끝내지 못했습니다/), await bold(/초안을 만들었습니다/)]).toEqual([true, true, false]);
   });
   it("알림을 켜고 끄는 동안에도 초점이 그 칸에 남고, 두 번 보내지 않는다", async () => {
-    show({});
+    mockFetch({ "/healthz": { status: "ok", features: { periodicals: true } }, "/v1/periodicals/about": { ...reader, notify: false }, "/v1/periodicals": { issues: [] } });
+    renderWithProviders(<IssueList />, { route: "/trends/periodicals" });
     const box = await screen.findByRole("checkbox", { name: /초안 알림 받기/ });
     let sent = 0;
     const real = globalThis.fetch;
@@ -110,13 +115,6 @@ describe("목록", () => {
     expect(document.activeElement).toBe(box);
     await userEvent.click(box);
     expect(sent).toBe(1);
-  });
-  it("관리자는 예약의 결과를 보지만 알림을 켤 수 없고, 그 밖의 사람에게는 묻지도 않는다", async () => {
-    setSession("t", "admin", "관리자", "aa");
-    show({ can_make: false }, [row], { ...schedule, can_watch: false });
-    await screen.findByRole("region", { name: "자동으로 만드는 초안" });
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    clearSession();
   });
   it("읽지 못한 호는 사라지지 않고 개수로 알린다", async () => {
     show({}, [{ id: "weekly-20310303", unreadable: true }]);
@@ -143,22 +141,23 @@ describe("보기만 하는 계정", () => {
   const open = (more: object) => {
     const { calls } = mockFetch({
       "/healthz": { status: "ok", features: { periodicals: true } },
-      "/v1/periodicals/about": about({ can_make: false }),
-      "/v1/periodicals/weekly-20310310": { ...row, editable: false, version: 3, content: null, ...more },
+      "/v1/periodicals/about": reader,
+      "/v1/periodicals/weekly-20310310": { ...row, working: undefined, ...more },
     });
     renderWithProviders(<IssueScreen />, { route: "/trends/periodicals/weekly-20310310", path: "/trends/periodicals/:id" });
     return calls;
   };
-  it("글이 없는 초안은 까닭만 보이고 고칠 단추가 없다", async () => {
-    open({});
-    expect(await screen.findByText(/이 계정은 보기만 할 수 있습니다.*아직 쓴 글이 없습니다/)).toBeInTheDocument();
-    expect(screen.queryByTitle(/쪽 보기/)).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-  it("글이 있으면 쪽을 보고, 확정본에도 [다시 고치기]가 없다", async () => {
-    open({ status: "fixed", content: { kind: "weekly" } });
+  it("확정본은 쪽과 내려받기만 있다", async () => {
+    open({ status: "fixed" });
     expect(await screen.findByTitle(/쪽 보기/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "다시 고치기" })).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(expect.arrayContaining(["PDF 내려받기", "한글 파일 내려받기"]));
+    expect(screen.queryByRole("button", { name: /고치기|빼기|확정|넣기/ })).toBeNull();
+    expect(screen.queryByText(/확정 전 초안|직원 계정으로/)).toBeNull();
+  });
+  it("보여 주기로 한 초안에는 확정 전이라고 적는다", async () => {
+    open({ published: 0 });
+    expect(await screen.findByText(/확정 전 초안입니다/)).toBeInTheDocument();
+    expect(await screen.findByTitle(/쪽 보기/)).toBeInTheDocument();
   });
 });
 
@@ -400,7 +399,7 @@ describe("만드는 화면", () => {
   const go = (name: RegExp) => userEvent.click(within(screen.getByRole("navigation", { name: "만드는 단계" })).getByRole("button", { name }));
   const fixButton = () => within(screen.getByTestId("step-fix")).getByRole("button", { name: "확정하고 발행", hidden: true });
 
-  beforeEach(() => setSession("t", "staff", "직원", "aa"));
+  beforeEach(() => setSession("t", "admin", "관리자", "aa"));
   afterEach(() => dropKept(row.id));
 
   it("월간 — 아직 확정되지 않은 주를 보이고, 고르기 전에는 다시 찾지 않는다", async () => {
@@ -472,8 +471,8 @@ describe("만드는 화면", () => {
     can_convert: false,
     field_specs: [["vehicle", "차량"], ["safety", "안전"], ["track", "궤도·토목"]].map(([id, label]) => ({ id, label, about: "" })),
     items: [
-      { id: "n1", title: "지어낸 차량 소식", field: "vehicle", tags: ["ai_data"], related: ["track"], lane: "news", summary: "지어낸 요약이다.", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
-      { id: "n2", title: "지어낸 안전 소식", field: "safety", tags: [], related: [], lane: "news", summary: "지어낸 안전 요약이다.", url: "", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n1", title: "지어낸 차량 소식", field: "vehicle", tags: ["ai_data"], related: ["track"], lane: "news", summary: "지어낸 요약이다.", url: "https://example.com/a", origin: "found", published: {}, also: [] },
+      { id: "n2", title: "지어낸 안전 소식", field: "safety", tags: [], related: [], lane: "news", summary: "지어낸 안전 요약이다.", url: "", origin: "found", published: {}, also: [] },
     ],
     picks: ["n1", "n2"],
     content: {
@@ -599,8 +598,8 @@ describe("만드는 화면", () => {
     ...making,
     problems: [{ code: "compare_different", text: "여기에는 보이지 않는 까닭", slot: "lead.title", label: "핵심 기사 제목", quote: "", key: "a".repeat(16) }],
     items: [
-      { id: "n1", title: "지어낸 자료", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
-      { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [], facts: [] },
+      { id: "n1", title: "지어낸 자료", url: "https://example.com/a", origin: "found", published: {}, also: [] },
+      { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [] },
     ],
     compare: { enabled: true, needed, rows },
   });
@@ -652,6 +651,20 @@ describe("만드는 화면", () => {
     const sent = calls.filter((c) => c.url.endsWith("/compared")).map((c) => JSON.parse(String(c.init?.body)));
     expect(sent).toEqual([{ base_version: 3, keys: ["b".repeat(16)], checked: true }]);
     expect(fixButton()).toBeEnabled();
+  });
+  it("재료는 닫힌 칸 하나에 제목·매체·날짜·원문·요약과 [빼기]만 있다. 앱이 찾은 것은 싣지 않게 하고 넣은 것은 지운다", async () => {
+    const calls = await open({ [url]: { ...comparing([]), picks: ["n1"], lead: "n1" }, [`${url}/picks`]: { ...comparing([]), version: 4 }, [`${url}/items/*`]: { ...making, version: 5 } });
+    await go(/자료 찾기/);
+    const box = screen.getByText("만드는 데 쓴 자료 2건").closest("details")!;
+    expect(box).not.toHaveAttribute("open");
+    await userEvent.click(screen.getByText("만드는 데 쓴 자료 2건"));
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["빼기", "빼기"]);
+    expect(screen.queryByText(/쓸 수 있는 수/)).toBeNull();
+    await userEvent.click(within(box).getByRole("button", { name: "빼기 — 지어낸 자료" }));
+    await userEvent.click(await within(box).findByRole("button", { name: "빼기 — 주소가 이상한 자료" }));
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === "DELETE")).toHaveLength(1));
+    const sent = calls.find((c) => c.url.endsWith("/picks"))!;
+    expect(JSON.parse(String(sent.init?.body))).toMatchObject({ picks: [], lead: "" });
   });
   it("넣은 기사는 자료 단계의 그 자리로, 답을 받지 못한 글은 다시 견준다", async () => {
     const rows = [compared("unknown"), compared("unknown", { key: "b".repeat(16), slot: "items.n2", label: "넣은 기사의 요약" })];

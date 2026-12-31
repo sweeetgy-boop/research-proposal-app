@@ -176,6 +176,11 @@ def past_source(p: PastNews) -> str:
     return " · ".join(x for x in (p.outlet, day, shown) if x)
 
 
+def grouped(sheet: PeriodicalSheet, sentences: Sequence[Sentence]) -> str:
+    """본문 크기의 출처 번호 — 견본의 연구 칸."""
+    return " ".join(f"{m.text} {m.mark}".strip() for m in marked(sheet, sentences))
+
+
 def running(sheet: PeriodicalSheet) -> str:
     """쪽 위에 되풀이하는 제호."""
     return f"{sheet.masthead} {sheet.kind_label}".strip()

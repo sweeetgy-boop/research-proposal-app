@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 c805fc8e2cde5252 */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 c90d21b163835852 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -169,14 +169,31 @@ export interface components {
             field: string;
             figure?: components["schemas"]["BigFigure"];
             figure_note?: components["schemas"]["Sentence"][];
+            /** @default null */
+            infographic?: components["schemas"]["Infographic"] | null;
             /** @default  */
             label?: string;
             /** @default null */
             meaning?: components["schemas"]["AiProposal"] | null;
             others?: components["schemas"]["NewsRow"][];
             past?: components["schemas"]["PastNews"][];
+            /** @default null */
+            research?: components["schemas"]["Research"] | null;
             summary?: components["schemas"]["Sentence"];
             title?: components["schemas"]["Sentence"];
+        };
+        Fit: {
+            /** @default false */
+            clear?: boolean;
+            /** @default  */
+            con?: string;
+            /** @default null */
+            device?: components["schemas"]["KeyDevice"] | null;
+            /** @default  */
+            pro?: string;
+            same: boolean;
+            /** @default  */
+            why?: string;
         };
         Flow: {
             /** @default  */
@@ -206,6 +223,93 @@ export interface components {
             id: string;
             title?: components["schemas"]["Sentence"];
         };
+        Implication: {
+            /**
+             * @default true
+             * @constant
+             */
+            ai_proposal?: true;
+            /** @default false */
+            checked?: boolean;
+            facts?: components["schemas"]["ImpliedFact"][];
+            id: string;
+            /** @default  */
+            reading?: string;
+            /** @default  */
+            title?: string;
+        };
+        Implications: {
+            /** @default  */
+            lead?: string;
+            /** @default  */
+            point?: string;
+            rows?: components["schemas"]["Implication"][];
+        };
+        ImpliedFact: {
+            /** @default  */
+            label?: string;
+            text?: components["schemas"]["Sentence"];
+        };
+        InfoBar: {
+            /**
+             * @default
+             * @enum {string}
+             */
+            against?: "" | "base" | "more" | "less";
+            figure?: components["schemas"]["BigFigure"];
+            /** @default  */
+            label?: string;
+            /** @default false */
+            strong?: boolean;
+        };
+        InfoCard: {
+            bars?: components["schemas"]["InfoBar"][];
+            body?: components["schemas"]["Sentence"][];
+            figures?: components["schemas"]["InfoFigure"][];
+            id: string;
+            steps?: components["schemas"]["InfoStep"][];
+            /** @default  */
+            tag?: string;
+            title?: components["schemas"]["Sentence"];
+        };
+        InfoFigure: {
+            /** @default  */
+            after?: string;
+            figure?: components["schemas"]["BigFigure"];
+            label?: components["schemas"]["Sentence"];
+        };
+        InfoSide: {
+            /** @default true */
+            better?: boolean;
+            body?: components["schemas"]["Sentence"][];
+            id: string;
+            title?: components["schemas"]["Sentence"];
+        };
+        InfoStep: {
+            /** @default  */
+            label?: string;
+            /** @default  */
+            note?: string;
+        };
+        Infographic: {
+            cards?: components["schemas"]["InfoCard"][];
+            /** @default  */
+            caution?: string;
+            sides?: components["schemas"]["InfoSide"][];
+            /** @default  */
+            subtitle?: string;
+            /** @default  */
+            title?: string;
+        };
+        KeyDevice: {
+            device: string;
+            /** @default  */
+            link?: string;
+            /** @default  */
+            quote?: string;
+            /** @default  */
+            title?: string;
+        };
         LaneResult: {
             asked?: string[];
             capped?: string[];
@@ -231,6 +335,8 @@ export interface components {
             figure?: components["schemas"]["BigFigure"];
             figure_note?: components["schemas"]["Sentence"][];
             meaning?: components["schemas"]["AiProposal"];
+            /** @default null */
+            research?: components["schemas"]["Research"] | null;
             title?: components["schemas"]["Sentence"];
         };
         Measure: {
@@ -259,6 +365,8 @@ export interface components {
             /** @default false */
             hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];
+            /** @default null */
+            implications?: components["schemas"]["Implications"] | null;
             insights?: components["schemas"]["Sentence"][];
             /** @default false */
             insights_checked?: boolean;
@@ -271,7 +379,9 @@ export interface components {
             proposals?: components["schemas"]["ProjectProposal"][];
         };
         NewsItem: {
+            ahead?: string[];
             also?: components["schemas"]["OtherPlace"][];
+            done?: string[];
             facts?: components["schemas"]["Fact"][];
             /** @default  */
             field?: string;
@@ -293,7 +403,11 @@ export interface components {
             /** @default false */
             retitled?: boolean;
             /** @default  */
+            short_title?: string;
+            /** @default  */
             source?: string | "";
+            /** @default null */
+            study?: components["schemas"]["Study"] | null;
             /** @default  */
             summary?: string;
             tags?: string[];
@@ -485,6 +599,11 @@ export interface components {
             /** @default  */
             work?: string;
         };
+        Research: {
+            entries?: components["schemas"]["StudyEntry"][];
+            /** @default  */
+            topic?: string;
+        };
         SeenElsewhere: {
             text?: components["schemas"]["Sentence"];
             /**
@@ -548,6 +667,49 @@ export interface components {
             x?: number;
             /** @default 0.5 */
             y?: number;
+        };
+        Study: {
+            /** @default null */
+            announced?: string | null;
+            /** @default null */
+            ended?: string | null;
+            /** @default null */
+            fit?: components["schemas"]["Fit"] | null;
+            /** @default  */
+            issue?: string;
+            /** @enum {string} */
+            kind: "paper" | "project" | "patent";
+            /**
+             * @default
+             * @enum {string}
+             */
+            method?: "" | "수식 계산" | "최적화 계산" | "모의실험" | "실험실 시험" | "현장 시험";
+            /** @default  */
+            method_basis?: string;
+            number: string;
+            /** @default null */
+            opened?: string | null;
+            /** @default  */
+            org?: string;
+            /** @default null */
+            registered?: string | null;
+            /** @default false */
+            results?: boolean;
+            /** @enum {string} */
+            side: "world" | "home";
+            /** @default null */
+            started?: string | null;
+            /**
+             * @default
+             * @enum {string}
+             */
+            status?: "" | "opened" | "registered";
+        };
+        StudyEntry: {
+            body?: components["schemas"]["Sentence"][];
+            id: string;
+            item: string;
+            title?: components["schemas"]["Sentence"];
         };
         Suggestion: {
             id: string;
