@@ -57,8 +57,8 @@
 | entrypoints | `src/rra/entrypoints/` | REST(FastAPI) + 웹 SPA(`web/`, Vite+React+TS), CLI `rra`, MCP stdio, Streamlit. 유스케이스 호출만 |
 | 조립 | `src/rra/composition.py`, `config_loader.py` | `build_*` 조립 / 설정 병합 |
 
-**운영 구성**(2026-10-29): 운영 맥 한 대, launchd `com.rra.{mlx,api,backup,ingest,awake}` — mlx(로컬 LLM 127.0.0.1:8080),
-api(127.0.0.1:8000, `web/dist` 서빙), 백업 03:30(7벌), 야간 적재 02:30, 잠들지 않기. 외부는 Tailscale Funnel
+**운영 구성**(2026-10-29): 운영 맥 한 대, launchd `com.rra.{mlx,api,awake}` — mlx(로컬 LLM 127.0.0.1:8080),
+api(127.0.0.1:8000, `web/dist` 서빙), 잠들지 않기. 백업은 배포 직전에만(최근 5벌, 자동 백업은 2026-12-31 부터 하지 않음 — ADR 0154). 외부는 Tailscale Funnel
 `https://rra.taile5afcf.ts.net` → 127.0.0.1:8000(ADR 0047). 출처 `deploy/README.md`.
 
 **데이터 흐름**(그림 `docs/history/diagrams/02-six-step-flow.svg`·`06-data-boundary.svg`·`07-sources.svg`)

@@ -383,6 +383,7 @@ def create_app(
     daily_jobs: Any | None = None,  # 하루 한 번 할 일(알림용, ADR 0093) — ctx.add_daily_job
     backup_watch: Any | None = None,  # 빠진 정기 백업 따라잡기 (ADR 0129)
     photo_audit: Any | None = None,  # 주간 사진 점검 (ADR 0144)
+    photo_sweep: Any | None = None,  # 하루 한 번 사진 정리 — async fn(today) (ADR 0154)
     extensions: dict[str, Any] | None = None,  # {기능 이름: 서비스 또는 None(꺼짐)}
     route_ext_package: str | None = None,  # REST 확장 패키지 (기본 rra.entrypoints.api.ext)
     today: Callable[[], Any] | None = None,  # 오늘 날짜 (시험용 시계)
@@ -603,6 +604,8 @@ def create_app(
         **({"today": today} if today is not None else {}),
     )
     app.state.api_context = ctx
+    if photo_sweep is not None:
+        ctx.add_daily_job("photo_sweep", photo_sweep, label="사진 보관함 정리")
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:

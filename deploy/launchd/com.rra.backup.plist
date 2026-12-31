@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  rra DB 일일 백업 — launchd 사용자 에이전트 (매일 03:30, VACUUM INTO, 보관 7벌, 파일 권한 600).
-  설치: cp deploy/launchd/com.rra.backup.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.backup.plist
+  지금은 등록하지 않는다 (ADR 0154: 자동 백업을 하지 않는다). 다시 켜는 순서는 deploy/README.md 5절.
+  rra DB 정기 백업 — launchd 사용자 에이전트 (등록하면 매일 03:30, VACUUM INTO, 보관 7벌, 파일 권한 600).
+  설치(다시 켤 때만): cp deploy/launchd/com.rra.backup.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.backup.plist
   해제: launchctl unload -w ~/Library/LaunchAgents/com.rra.backup.plist
   사본 폴더(data/backups)는 .gitignore 의 /data/ 아래. 비밀은 적지 않는다 (.env 는 settings 가 읽는다).
 -->

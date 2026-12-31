@@ -60,6 +60,36 @@ def test_source_of_a_living_proposal_must_exist(source, backup, verdict):
     assert rules.judge(source, backup, listed=False, used=True) == verdict
 
 
+@pytest.mark.parametrize(
+    "source, used, verdict",
+    [
+        (OK, True, "ok"),
+        (HURT, True, "source"),
+        (LOST, True, "source"),
+        (TORN_CARD, True, "no_record"),
+        (NONE, True, "lost"),
+        (NONE, False, "ok"),
+    ],
+)
+def test_without_the_backup_side_only_the_source_is_judged(source, used, verdict):
+    assert rules.judge(source, NONE, listed=False, used=used, backed_up=False) == verdict
+
+
+def test_status_line_hides_old_backup_findings_when_the_backup_is_not_looked_at():
+    found = {"source": 1, "backup": 2, "missing": 3, "no_store": 1, "lists": 1}
+    state = PhotoAuditState(done_at=datetime(2027, 1, 3, 5), photos=5, found=found)
+    assert "백업" in rules.status_text(state)
+    line = rules.status_text(state, backed_up=False)
+    assert "백업" not in line and "원본의 사진이나 기록이 상한 것 1장" in line
+
+
+def test_without_automatic_backup_an_empty_store_is_not_a_loss():
+    state = PhotoAuditState(photos=3, stored=3)
+    sizes = {"photos": 3, "stored": 0, "has_source": False, "broken_lists": 0}
+    assert rules.whole_loss(state, **sizes) == {"no_source": 1, "no_store": 1}
+    assert rules.whole_loss(state, **sizes, backed_up=False) == {"no_source": 1}
+
+
 def test_whole_loss():
     def loss(photos=3, stored=3, has_source=True, broken_lists=0):
         return rules.whole_loss(

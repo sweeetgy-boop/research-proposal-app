@@ -3036,6 +3036,7 @@ def build_api(
         daily_jobs=parts.daily_jobs,
         backup_watch=build_backup_watch(settings, notifier=parts.notifier),
         photo_audit=build_photo_audit(settings, notifier=parts.notifier, store=manager.store),
+        photo_sweep=build_daily_photo_sweep(settings),
         extensions=extensions,
         route_ext_package=route_ext_package,
         today=parts.today,
@@ -3256,6 +3257,13 @@ def build_photo_sweep(settings: Settings | None = None, *, store=None):
     store = store if store is not None else build_photo_store(settings)
     root = data_path(settings, settings.runs_dir, only_prefixed=True)
     return SweepPhotos(store, FileRunStore(root), clock=system.utc_now)
+
+
+def build_daily_photo_sweep(settings: Settings):
+    """사진 정리를 하루 한 번 할 일로 (ADR 0154). 가짜 모드는 사진을 메모리에 두므로 None."""
+    from rra.application.usecases.photos import SweepPhotosDaily
+
+    return None if settings.fake_llm else SweepPhotosDaily(build_photo_sweep(settings))
 
 
 def _local_fallback(settings: Settings, *, remote: bool, llm=None):

@@ -24,9 +24,7 @@ EXIT_USAGE = 2
 
 STATUS_LABEL = {"ok": "완료", "failed": "실패", "started": "도는 중이거나 멈춤"}
 SKIPPED_NOTE = "오늘 이미 돌았습니다(또는 돌고 있습니다) — 건너뜀. 다시 돌리려면 --force"
-QUIET_NOTE = (
-    "[notify run-daily] 지금은 돌리지 않는 시간대(백업)입니다. 잠시 뒤에 다시 돌려 주십시오."
-)
+QUIET_NOTE = "[notify run-daily] 지금은 돌리지 않는 시간대입니다. 잠시 뒤에 다시 돌려 주십시오."
 
 
 def status_lines(status: dict[str, Any]) -> list[str]:

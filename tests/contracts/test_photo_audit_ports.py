@@ -62,7 +62,7 @@ async def test_photos(tmp_path, make):
     if make is fake:
         port.broken_lists = 2
     assert isinstance(port, ports.PhotoAuditPort)
-    assert await port.places() == ([A, B, C], {A, C}, 1, True, 2)
+    assert await port.places() == ([A, B, C], {A, C}, 1, True, 2, True)
     assert await port.look(A) == (Side(SEEN, SEEN, True), Side(SEEN))
     short = PhotoRecord(SEEN.bytes - 1, sha256(BODY[:-1]).hexdigest())
     assert await port.look(B) == (Side(short, None, True), Side())
@@ -92,10 +92,24 @@ async def test_real_reader_changes_nothing_and_follows_no_links(tmp_path):
     assert snapshot(tmp_path) == before
 
 
+async def test_without_the_backup_side_only_the_source_is_read(tmp_path):
+    """자동 백업이 꺼져 있을 때 (ADR 0154) — 폴더가 있어도 열지 않는다."""
+    listed = [f"{A}.jpg", f"{C}.jpg"]
+    real(tmp_path, LIVE, STORE, listed, 2)
+    for port in (
+        PhotoAuditReader(tmp_path / "photos", None, chunk=16),
+        FakePhotoAudit(LIVE, STORE, listed, 2, backed_up=False),
+    ):
+        assert await port.places() == ([A, B], set(), 0, True, 0, False)
+        assert await port.look(A) == (Side(SEEN, SEEN, True), Side())
+        assert await port.look(C) == (Side(), Side())
+        assert await port.daily_doubtful() == 0
+
+
 async def test_missing_folders_are_empty(tmp_path):
     real_port = PhotoAuditReader(tmp_path / "a", tmp_path / "b", chunk=16)
     for port in (real_port, FakePhotoAudit()):
-        assert await port.places() == ([], set(), 0, False, 0)
+        assert await port.places() == ([], set(), 0, False, 0, True)
         assert await port.daily_doubtful() == 0
 
 

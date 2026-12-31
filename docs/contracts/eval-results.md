@@ -46,7 +46,7 @@
 | suite | 언제 | 범위 | 시간 목표 | LLM |
 |---|---|---|---|---|
 | l0 | PR 마다(CI job `eval-l0`) | 검색·판정만(과제안·초안 없음), 고정 문제 20건 안팎(`tests/eval/l0_problems.jsonl` — 합성·공개 자료만) | 1~2분 | 없음 — LLM 응답은 캐시 재생(프롬프트 해시 키 `tests/eval/l0_cache/`), 캐시 없으면 규칙 판정 |
-| l1 | 매일 밤(launchd `com.rra.eval.plist`, 04:30 — 백업 03:30 뒤) | 자동 생성 ≥100건, 3회 평균, 과제안 포함 | 10~20분 | Gemini 는 `config/eval.yaml daily_llm_calls`(기본 150) 안에서만 — 넘으면 남은 문제는 로컬·규칙, `notes` 에 적음 |
+| l1 | 매일 밤(launchd `com.rra.eval.plist`, 04:30 — 정기 백업 시각 03:30 뒤) | 자동 생성 ≥100건, 3회 평균, 과제안 포함 | 10~20분 | Gemini 는 `config/eval.yaml daily_llm_calls`(기본 150) 안에서만 — 넘으면 남은 문제는 로컬·규칙, `notes` 에 적음 |
 | l2 | 배포 전·주 1회(사람이 돌림) | 골든셋 10건(`tests/golden`) + 초안까지(기존 `rra eval` 재사용), 사람 확인 표본 10% 목록 출력 | — | 기존 예산 |
 
 ## 4.1 짝 비교 (2026-11-09 사용자 보완)

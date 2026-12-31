@@ -13,9 +13,14 @@ from rra.adapters.backup import BackupShelf
 from rra.adapters.fake.photos import InMemoryPhotoUploadLog
 from rra.adapters.photos.file_store import FilePhotoStore
 from rra.adapters.photos.spool import PhotoSpool
-from rra.application.ports.photos import StoredPhoto
+from rra.application.ports.photos import StoredPhoto, SweepReport
 from rra.application.usecases.maintain_db import BackupDatabase
-from rra.application.usecases.photos import PhotoProblemError, PhotoStaging, SweepPhotos
+from rra.application.usecases.photos import (
+    PhotoProblemError,
+    PhotoStaging,
+    SweepPhotos,
+    SweepPhotosDaily,
+)
 from rra.application.usecases.purge_runs import PurgeRuns
 from rra.domain.models import ProposalRequest
 from rra.domain.rules.photo_intake import PhotoSettings
@@ -110,6 +115,18 @@ def test_sweep_never_deletes_run_folders_it_cannot_judge(tmp_path):
     assert report.runs_removed == 1 and store.count(USER, "20261215090000-0a1b2c3d") == 1
     SweepPhotos(store, runs, clock=lambda: T0)()
     assert store.count(USER, "20261215090000-0a1b2c3d") == 0 and store.count(USER, state.run_id)
+
+
+async def test_daily_sweep_logs_counts_only(caplog):
+    ran = []
+
+    def sweep():
+        ran.append(1)
+        return SweepReport(staged_removed=2, runs_removed=1)
+
+    with caplog.at_level("INFO", logger="rra.photos"):
+        assert await SweepPhotosDaily(sweep)(T0.date()) is None
+    assert ran == [1] and caplog.messages == ["photos.swept staged=2 runs=1 errors=0"]
 
 
 class FakeDb:
