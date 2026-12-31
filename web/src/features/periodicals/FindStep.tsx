@@ -75,7 +75,7 @@ function AsOf({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
     <Card className="space-y-2 p-4">
       <h3 className="font-bold">{issue.as_of}</h3>
       <p className="text-sm">
-        달이 끝나기 전에 만든 호라 표지와 마지막 쪽에 이 때를 적습니다. {issue.over ? "자료를 다시 찾으면 빠진 날이 채워지고 이 표시는 지워집니다." : "자료를 다시 찾으면 그때로 바뀝니다. 달이 끝난 뒤에 지울 수 있습니다."}
+        달이 끝나기 전에 만든 호라 표지와 마지막 쪽에 이 때를 적습니다. {issue.over ? "마지막 주의 자료까지 다시 모으면 이 표시는 지워집니다." : "자료를 다시 찾으면 그때로 바뀝니다. 달이 끝난 뒤에 지울 수 있습니다."}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={locked} onClick={() => save.mutate({ base_version: issue.version, on: true })}>
