@@ -49,6 +49,7 @@ from rra.domain.models.periodical_diagram import (
 from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, PeriodicalSettings
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
+from rra.domain.rules import periodical_field_text as field_text
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_originals as originals
 from rra.domain.rules.foreign_script import has_foreign_script
@@ -461,6 +462,7 @@ def _walk(content: Content, do: _Pass) -> Content:
             )
             for r in content.news
         ],
+        "field_pages": [field_text.through(do, p) for p in content.field_pages],
     }
     if isinstance(content, WeeklyContent):
         lead = content.lead
@@ -629,6 +631,16 @@ def checked(
     update: dict[str, object] = {
         "highlights": [h for h in done.highlights if h.title.text or h.body],
         "news": [r for r in done.news if r.title.text or r.body],
+        "field_pages": [
+            p.model_copy(
+                update={
+                    "others": [r for r in p.others if r.title.text or r.body],
+                    "past": [],
+                    "ahead": [],
+                }
+            )
+            for p in done.field_pages
+        ],
     }
     if not isinstance(done, WeeklyContent):
         deep = done.deep
@@ -797,6 +809,10 @@ def said_by_slot(content: Content) -> dict[str, str]:
 def _repeated(content: Content) -> str:
     """같은 id 가 두 번 든 자리 — 넘침과 확인 표시가 어느 것인지 알 수 없게 된다."""
     groups = [("highlights", content.highlights), ("news", content.news)]
+    groups += [(f"fields.{p.field}.others", p.others) for p in content.field_pages]
+    pages = [p.field for p in content.field_pages]
+    if twice := next((f for f in pages if pages.count(f) > 1), ""):
+        return f"fields.{twice}.main"
     if not isinstance(content, WeeklyContent):
         groups += [
             ("proposals", content.proposals),
@@ -1036,6 +1052,10 @@ def trimmed(content: Content, cfg: PeriodicalSettings) -> Content:
         "highlights": named(content.highlights, "h", own.highlights),
         "accent": f"h{ids.index(content.accent) + 1}" if content.accent in ids else "",
         "news": named(content.news, "r"),
+        "field_pages": [
+            p.model_copy(update={"others": named(p.others, "r", cfg.field_pages.others)})
+            for p in content.field_pages
+        ],
     }
     if isinstance(content, WeeklyContent):
         body = content.lead.body[: cfg.weekly.lead_sentences.max]

@@ -166,7 +166,7 @@ class _Asker:
 
     # `periodical_text.Pass` 의 다섯 갈래
     def lines(self, slot: str, found: list[Sentence]) -> list[Sentence]:
-        look = (PROPOSAL,) if slot in ("lead.meaning", "insights") else ()
+        look = (PROPOSAL,) if slot == "insights" or slot.endswith(".meaning") else ()
         out, before = [], ""
         for s in found:
             said = self.say(slot, s.text, s.sources, before=before, look=look, by=s.by)
@@ -178,7 +178,8 @@ class _Asker:
         return out
 
     def free(self, slot: str, text: str, sources: list[str]) -> str:
-        look = (PROPOSAL,) if slot.startswith(("lead.meaning", "proposals.")) else ()
+        idea = slot.startswith("proposals.") or slot.endswith(".meaning")
+        look = (PROPOSAL,) if idea else ()
         return self.say(slot, text, sources, look=look)
 
     def figure(self, slot: str, fig: BigFigure, near: str) -> BigFigure:
