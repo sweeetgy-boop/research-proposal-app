@@ -6,11 +6,18 @@
 :root{--unit-gap:8px;
 --week-big:122px;--week-big-gap:-5px;--week-less:98px;--week-less-gap:-4px;--week-unit:32px;--week-room:330px;
 --month-big:88px;--month-big-gap:-4px;--month-less:74px;--month-less-gap:-3px;--month-unit:28px;--month-room:326px;
+--field-big:92px;--field-big-gap:-5px;--field-less:74px;--field-less-gap:-3px;--field-unit:28px;--field-room:372px;
 --fact-big:78px;--fact-big-gap:-3px;--fact-less:64px;--fact-less-gap:-2px;--fact-unit:36px;--fact-room:400px}
 /* 월간 마지막 쪽의 출처와 "읽기 전에" — `_periodical_sources.py` 가 읽어 긴 제목을 몇 줄로 적을지 정한다.
    -room 은 출처 제목 아래부터 바닥글까지, -least 는 줄 사이가 가장 좁을 때, -rest 는 안내 상자의 글 밖 높이. */
 :root{--source-size:22.5px;--source-wide:984px;--source-line:33.75px;--source-least:14px;--source-room:1388px;
 --reading-size:22px;--reading-wide:970px;--reading-line:39.6px;--reading-rest:142px}
+/* 분야마다 한 쪽인 호의 출처 쪽 — 몇 건이면 넉넉하게(roomy), 많으면 촘촘하게(tight). 두 견본의 값.
+   -head 는 제목 아래, -pad 는 줄의 위아래, -rest 는 안내 상자의 글 밖 높이. -room 은 제목부터 바닥글까지. */
+:root{--list-wide:984px;--list-room:1432px;
+--roomy-head:34px;--roomy-size:23px;--roomy-line:34.5px;--roomy-pad:17px;--roomy-rest:168.6px;--roomy-note-size:23px;--roomy-note-wide:958px;--roomy-note-line:41.4px;
+--tight-head:24px;--tight-size:20px;--tight-line:28px;--tight-pad:3.4px;--tight-rest:104.8px;--tight-note-size:19.5px;--tight-note-wide:970px;--tight-note-line:35.1px;
+--close-head:24px;--close-size:20px;--close-line:26px;--close-pad:1.9px;--close-rest:104.8px;--close-note-size:19.5px;--close-note-wide:970px;--close-note-line:35.1px}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Noto Sans KR';color:var(--ink);word-break:keep-all;overflow-wrap:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 a{color:inherit;text-decoration:none}
@@ -96,6 +103,8 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .fill .air{flex:0 1 62px;min-height:32px;position:relative}
 .air:before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}
 .monthly h2+.air,.source-list>.air:first-child{flex-basis:31px;min-height:16px}
+.each.monthly .fill .row+.air{flex-basis:63px}
+.each.monthly .fill h2+.air{flex-basis:31px;min-height:16px}  /* 옛 8쪽은 62px 그대로 둔다 */
 .monthly h2+.air:before,.source-list>.air:first-child:before{top:0}
 .monthly sup{font-size:.68em}
 .monthly .k{margin-bottom:12px}
@@ -199,6 +208,72 @@ h2+.weeks>.week:first-child{margin-top:40px}
 .reading{background:var(--dark);color:var(--on-dark);padding:36px 44px;font-size:var(--reading-size);line-height:var(--reading-line)}
 .reading b{font-size:26px}
 
+/* 분야 한 쪽 — 주간과 월간이 같은 틀. 값은 월간 견본의 분야 쪽. 쪽이 차면 .gap 이 준다 */
+/* 견본은 언어를 적지 않고 찍어 한국어 전용 글자 모양(locl)을 쓰지 않는다 — 켜면 자간이 달라진다 */
+.each{font-feature-settings:'locl' 0}
+.b.fields,.b.list{top:138px}
+.b.fields{bottom:112px;display:flex;flex-direction:column}
+.fields>*{flex:none}
+.fields sup{font-size:.68em}
+.fields>.gap{flex:0 1 32px;min-height:12px}
+.fields>.card+.gap{flex-basis:30px}
+.fields>.main+.gap:has(+.lines){flex-basis:62px}
+.fields>.lines+.gap{flex-basis:22px}
+.fields .top{display:flex;align-items:baseline;gap:22px}
+.fields .top .number{font-size:40px;color:var(--second)}
+.fields .top h2{line-height:1.22}
+.fields .summary{font-size:26px;line-height:1.72;color:var(--body);margin:12px 0 30px}
+.fields .main{display:grid;grid-template-columns:var(--field-room) 1fr;gap:42px;border-top:4px solid var(--second);padding:30px 0 0}
+.fields .main.alone{grid-template-columns:1fr}
+.fields .main>*{min-width:0}
+.fields .value{font-size:var(--field-big);letter-spacing:var(--field-big-gap);line-height:1;color:var(--accent);white-space:nowrap}
+.fields .value.less{font-size:var(--field-less);letter-spacing:var(--field-less-gap)}
+.fields .value.word{font-size:46px;letter-spacing:-2px;line-height:1.3;white-space:normal}
+.fields .value span{font-family:'Noto Sans KR';font-size:var(--field-unit);font-weight:700;letter-spacing:0;margin-left:var(--unit-gap);color:var(--ink)}
+.fields .see b{font-size:25px;letter-spacing:-.5px}
+.fields .see .se{font-size:46px;letter-spacing:-2px;line-height:1.35;color:var(--second-text)}
+.fields .value-note{font-size:21.5px;line-height:1.55;color:var(--muted);margin-top:16px}
+.fields .main h3{font-size:32px;font-weight:800;line-height:1.36;letter-spacing:-1px}
+.fields .main p{font-size:24px;line-height:1.68;color:var(--body)}
+.fields .main *+p{margin-top:12px}
+.fields .related{font-size:19px;color:var(--muted);margin-top:6px}
+.fields .card{padding:36px 38px 42px;margin-top:0;border-color:var(--line)}
+.fields .card-title{font-size:25px;margin-bottom:4px}
+.fields .card .condition{font-size:20px;margin:0}
+.fields .card svg{margin-top:26px}
+.fields .line{border-top:1px solid var(--line);padding:25px 0 23px;display:grid;grid-template-columns:320px 1fr;gap:28px}
+.fields .line>*{min-width:0}
+.fields .line b{font-size:25px;line-height:1.45;letter-spacing:-.5px}
+.fields .line p{font-size:23px;line-height:1.62;color:var(--body)}
+.fields .line .goto{color:var(--second-text)}
+.fields .when-row{display:grid;grid-template-columns:282px 1fr;gap:28px;border-top:1px solid var(--line);padding:22px 0;align-items:baseline}
+.fields .card-title+.when-row{margin-top:18px}
+.fields .when-row:last-child{padding-bottom:0}
+.fields .when-row .se{font-size:34px;letter-spacing:-1.5px;line-height:1.3;color:var(--accent-text)}
+.fields .when-row p{font-size:23px;line-height:1.62;color:var(--body)}
+.fields .past-title{font-size:25px;font-weight:800;margin-bottom:18px}
+.fields .past-line{border-top:1px solid var(--line);padding:20px 0;color:var(--body)}
+.fields .past-line b{display:block;font-size:23px;font-weight:700;line-height:1.5}
+.fields .past-line span{font-size:20px;color:var(--muted)}
+.fields .our{background:var(--dark);color:var(--on-dark);padding:34px 38px}
+.fields .our b{font-size:24px}
+.fields .our .tag{border:0;padding:0;font-weight:400;color:inherit;opacity:.7;margin-left:12px;vertical-align:baseline}
+.fields .our p{font-size:23px;line-height:1.65;margin-top:8px;opacity:.95}
+.fields .our sup{color:inherit;opacity:.8}
+/* 그 호의 출처 쪽 */
+.list h2{line-height:1.22;margin-bottom:var(--roomy-head)}
+.list .rows{border-top:1px solid var(--line)}
+.list .rows>div{display:grid;grid-template-columns:62px 1fr;font-size:var(--roomy-size);line-height:var(--roomy-line);padding:var(--roomy-pad) 0;border-bottom:1px solid var(--line)}
+.list .rows b{color:var(--second-text)}
+.list .rows span{min-width:0;overflow-wrap:anywhere}
+.list .before{background:var(--dark);color:var(--on-dark);padding:36px 44px;margin-top:48px;font-size:var(--roomy-note-size);line-height:1.8}
+.list .before b{font-size:27px}
+.list.tight h2{margin-bottom:var(--tight-head)}
+.list.tight .rows>div{font-size:var(--tight-size);line-height:var(--tight-line);padding:var(--tight-pad) 0}
+.list.tight .before{padding:20px 38px;margin-top:18px;font-size:var(--tight-note-size)}
+.list.tight .before b{font-size:26px}
+.list.close .rows>div{line-height:var(--close-line);padding:var(--close-pad) 0}
+
 /* 화면에서 종이보다 좁으면 흐르는 보기 — 인쇄에는 걸리지 않는다 */
 @media screen and (max-width:1000px){
 .p{width:auto;height:auto;overflow:visible;padding:20px 20px 28px;border-bottom:1px solid var(--line)}
@@ -268,6 +343,31 @@ sup,.lane,.caption,.tag{font-size:12px}
 .part{grid-template-columns:1fr}
 .source{grid-template-columns:44px 1fr;line-height:1.6}
 .reading b{font-size:17px}
+.b.fields,.b.list{position:static}
+.b.fields{display:block}
+.list h2{margin-bottom:14px}
+.list .rows>div,.list.tight .rows>div,.list.close .rows>div{font-size:14px;line-height:1.6;padding:10px 0;grid-template-columns:44px 1fr}
+.list .before,.list.tight .before{font-size:14px;padding:22px 18px;margin-top:24px}
+.list .before b,.list.tight .before b{font-size:17px}
+.fields>.gap{display:block;height:24px}
+.fields .top{gap:12px}
+.fields .top .number{font-size:24px}
+.fields .summary{font-size:16px;line-height:1.7;margin:8px 0 18px}
+.fields .main{display:block;padding-top:20px}
+.fields .main>*+*{margin-top:20px}
+.fields .value,.fields .value.less{font-size:56px;letter-spacing:-2px}
+.fields .value.word{font-size:32px}
+.fields .value span{font-size:18px}
+.fields .main h3{font-size:19px;letter-spacing:0}
+.fields .main p,.fields .line p,.fields .our p,.fields .when-row p{font-size:16px;line-height:1.7}
+.fields .value-note,.fields .card .condition,.fields .related,.fields .past-line span{font-size:14px}
+.fields .card{padding:16px 14px}
+.fields .card-title,.fields .past-title,.fields .our b,.fields .line b{font-size:17px}
+.fields .past-line b{font-size:16px}
+.fields .line,.fields .when-row{display:block;padding:16px 0}
+.fields .line>*+*,.fields .when-row>*+*{margin-top:6px}
+.fields .when-row .se{font-size:22px}
+.fields .our{padding:20px 18px}
 }
 /* 휴대전화: 도해의 작은 글이 13px 아래로 줄지 않게 하고 옆으로 밀어 본다 */
 @media screen and (max-width:700px){

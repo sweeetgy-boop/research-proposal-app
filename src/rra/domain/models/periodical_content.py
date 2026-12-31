@@ -78,6 +78,50 @@ class NewsRow(_Model):
     body: list[Sentence] = Field(default_factory=list, max_length=10)
 
 
+class SeenElsewhere(_Model):
+    """다른 쪽(핵심 기사·심층 주제)에 쓴 소식 — 분야 쪽에는 한 줄과 쪽 번호만 적는다."""
+
+    text: Sentence = Field(default_factory=Sentence)
+    where: Literal["lead", "deep"] = "lead"  # 쪽 번호는 그릴 때 센다
+
+
+class PastNews(_Model):
+    """지난 소식 — 앞서 확정된 호에 실린 것을 원래 날짜와 함께 옮긴다. 새 소식이 아니다."""
+
+    issue: str = Field(max_length=40)
+    issue_label: str = Field(default="", max_length=60)  # "2039년 5월 2주"
+    published: date | None = None
+    title: str = Field(default="", max_length=200)
+    outlet: str = Field(default="", max_length=100)
+    url: str = Field(default="", max_length=2000)
+
+
+class AheadLine(_Model):
+    """앞으로 볼 일정 — 실린 자료에 적힌 날짜만."""
+
+    when: str = Field(default="", max_length=40)  # 자료에 적힌 만큼만("2039년 5월")
+    text: Sentence = Field(default_factory=Sentence)
+
+
+class FieldPage(_Model):
+    """분야 한 쪽 — 주간과 월간이 같은 틀을 쓴다. 빈 칸은 찍지 않는다."""
+
+    field: BlockId  # 설정 field_pages.fields 의 id
+    label: str = Field(default="", max_length=30)  # 그때의 분야 이름 — 저장할 때 서버가 적는다
+    summary: Sentence = Field(default_factory=Sentence)
+    figure: BigFigure = Field(default_factory=BigFigure)
+    figure_note: list[Sentence] = Field(default_factory=list, max_length=5)
+    title: Sentence = Field(default_factory=Sentence)  # 대표 소식
+    body: list[Sentence] = Field(default_factory=list, max_length=20)
+    diagram: Diagram | None = None
+    others: list[NewsRow] = Field(default_factory=list, max_length=10)
+    elsewhere: list[SeenElsewhere] = Field(default_factory=list, max_length=10)
+    # past·ahead 는 자리만 두었다 — 자료와 견주는 규칙이 생길 때까지 저장을 받지 않는다
+    past: list[PastNews] = Field(default_factory=list, max_length=5)
+    ahead: list[AheadLine] = Field(default_factory=list, max_length=5)
+    meaning: AiProposal | None = None  # 자료가 없는 분야에는 쓰지 않는다
+
+
 class WeeklyContent(_Model):
     kind: Literal["weekly"] = "weekly"
     hand_edited: bool = False  # 사람이 고쳤다 — 저장할 때 서버가 적는다
@@ -85,6 +129,7 @@ class WeeklyContent(_Model):
     accent: str = Field(default="", max_length=40)  # 강조색을 쓸 하나(Highlight.id). 비면 첫 줄
     lead: LeadArticle = Field(default_factory=LeadArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=60)
+    field_pages: list[FieldPage] = Field(default_factory=list, max_length=12)
 
 
 # ── 월간 ─────────────────────────────────────────────────
@@ -170,6 +215,7 @@ class MonthlyContent(_Model):
     flow: MonthFlow = Field(default_factory=MonthFlow)
     deep: DeepArticle = Field(default_factory=DeepArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=200)
+    field_pages: list[FieldPage] = Field(default_factory=list, max_length=12)
     insights: list[Sentence] = Field(default_factory=list, max_length=20)  # 시사점 — AI 제안
     insights_checked: bool = False  # 확인하는 주소로만 켜지고, 글이 바뀌면 풀린다
     proposals: list[ProjectProposal] = Field(default_factory=list, max_length=10)

@@ -1,5 +1,5 @@
 /** 화면의 낱말과 글 합치기. 무엇이 맞고 틀린지는 서버가 정한다 — 여기서 다시 셈하지 않는다. */
-import type { About, Content, Diagram, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey, Week } from "./api";
+import type { About, AiProposal, Content, Diagram, FieldPage, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey, Week } from "./api";
 
 export const JOB_NAME: Record<Job["kind"], string> = {
   find: "자료 찾기",
@@ -174,7 +174,7 @@ const PARTS: Record<string, string> = {
   word: "낱말", kind: "도해의 틀", caption: "제목 옆 설명", condition: "조건", before: "왼쪽", after: "오른쪽", steps: "단계", bars: "막대", rows: "상태", label: "이름", name: "이름", note: "설명", state: "일어나는 일",
   shape: "모양", arrows: "화살표", tone: "색", strong: "굵게·강조색", limit: "한계를 적은 글 표시", cases: "사례", basis: "근거", work: "할 일", use: "쓰임",
 };
-const WHOLE: Record<string, string> = { highlights: "한눈에", accent: "강조색으로 보일 소식", news: "분야별 소식", insights: "시사점", proposals: "과제 제안", lead: "핵심 기사", flow: "한 달의 흐름", deep: "심층 주제" };
+const WHOLE: Record<string, string> = { highlights: "한눈에", accent: "강조색으로 보일 소식", news: "분야별 소식", insights: "시사점", proposals: "과제 제안", lead: "핵심 기사", flow: "한 달의 흐름", others: "그 밖의 소식", elsewhere: "다른 쪽에 실은 소식", meaning: "우리 연구원에 주는 의미", deep: "심층 주제" };
 
 /** 종이의 자리 이름(서버의 `slots`)과 그 안에서 어디인지 */
 export function placeOf(path: string[], content: Content, slots: Record<string, string>): string {
@@ -183,6 +183,7 @@ export function placeOf(path: string[], content: Content, slots: Record<string, 
     return row?.id ?? row?.start ?? "";
   };
   const [a = "", b = ""] = path;
+  if (a === "field_pages") return fieldPlace(path, content, slots);
   const tries: [string, number][] = [
     [a === "deep" && b === "diagrams" ? `deep.diagram${Number(path[2]) + 1}` : `${a}.${b}.${idAt(3)}`, 3],
     [`${a}.${idAt(3)}`, 3],
@@ -194,6 +195,18 @@ export function placeOf(path: string[], content: Content, slots: Record<string, 
   const rest = path.slice(used).flatMap((k) => (/^\d+$/.test(k) ? [String(Number(k) + 1)] : (PARTS[k] ?? [])));
   if (/^\d/.test(rest[0] ?? "")) rest.unshift("글");
   return [slots[slot] ?? WHOLE[a] ?? "글", rest.join(" ")].filter(Boolean).join(" · ");
+}
+/** 분야 쪽 안의 자리 — 대표 소식의 제목과 글은 한 자리(`main`)다 */
+function fieldPlace(path: string[], content: Content, slots: Record<string, string>): string {
+  const [, at = "", part = "", n = ""] = path;
+  const page = content.field_pages[Number(at)];
+  if (!page) return "분야별 쪽";
+  const row = part === "others" && n ? page.others[Number(n)] : undefined;
+  const main = part === "title" || part === "body";
+  const slot = `fields.${page.field}.${row ? `others.${row.id}` : main ? "main" : part === "figure_note" ? "figure" : part}`;
+  const rest = path.slice(row ? 4 : main || part === "figure_note" ? 2 : 3).flatMap((k) => (/^\d+$/.test(k) ? [String(Number(k) + 1)] : (PARTS[k] ?? [])));
+  if (/^\d/.test(rest[0] ?? "")) rest.unshift("글");
+  return [slots[slot] ?? `${page.label || "분야별 쪽"}${WHOLE[part] ? ` ${WHOLE[part]}` : ""}`, rest.join(" ")].filter(Boolean).join(" · ");
 }
 /** 겹친 자리의 값 — 글, 체크, 고른 것 */
 export function valueOf(value: Json, path: string[], names: (id: string) => string | undefined): string {
@@ -218,4 +231,35 @@ export const pickedItems = (issue: MakeIssue): Item[] => {
   const by = new Map(issue.items.map((i) => [i.id, i]));
   return issue.picks.flatMap((id) => by.get(id) ?? []);
 };
+
+/** 분야 한 쪽에서 소식을 쓴 문장들 — 어느 소식이 이미 실렸는지 볼 때 */
+export const pageSentences = (p: FieldPage): Sentence[] => [p.title, ...p.body, ...p.others.flatMap((r) => [r.title, ...r.body]), ...p.elsewhere.map((e) => e.text)];
+
+/** 담당자가 읽고 확인할 AI 제안 하나 — `slot` 은 확인을 보낼 자리 */
+export interface ToConfirm {
+  slot: string;
+  heading: string;
+  sentences: Sentence[];
+  /** 과제 제안의 할 일과 쓰임 */
+  notes: { name: string; text: string }[];
+  /** 그 분야의 소식 — 제안이 맞는지 볼 때 */
+  about: Sentence[];
+  checked: boolean;
+}
+/** 종이에 나오는 차례 그대로 */
+export function toConfirm(c: Content): ToConfirm[] {
+  const one = (slot: string, m: AiProposal, about: Sentence[]): ToConfirm => ({ slot, heading: m.heading, sentences: m.sentences, notes: [], about, checked: m.checked });
+  const all = [
+    ...(c.kind === "weekly" ? [one("lead.meaning", c.lead.meaning, [c.lead.title, ...c.lead.body])] : []),
+    ...c.field_pages.flatMap((p) => (p.meaning ? [one(`fields.${p.field}.meaning`, p.meaning, [p.summary, p.title, ...p.body])] : [])),
+    ...(c.kind === "monthly"
+      ? [
+          ...(c.insights.length ? [{ slot: "insights", heading: "", sentences: c.insights, notes: [], about: [], checked: c.insights_checked }] : []),
+          ...c.proposals.map((p) => ({ slot: `proposals.${p.id}`, heading: p.title, sentences: p.basis, notes: [{ name: "할 일", text: p.work }, { name: "쓰임", text: p.use }], about: [], checked: p.checked })),
+        ]
+      : []),
+  ];
+  // 아직 쓰지 않은 것은 읽을 것이 없다
+  return all.filter((x) => [x.heading, ...x.sentences.map((s) => s.text)].some(Boolean));
+}
 export const isWeekly = (c: Content) => c.kind === "weekly";

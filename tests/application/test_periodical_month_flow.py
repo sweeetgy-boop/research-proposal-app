@@ -4,11 +4,11 @@ from datetime import date
 
 import pytest
 
-from rra.adapters.fake.periodicals import FakePeriodicalWriter
+from rra.adapters.fake.periodicals import FakePeriodicalSource, FakePeriodicalWriter
 from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import PeriodicalRejected, Step, _doubts
-from rra.domain.models.periodical import Fact, Overflow
+from rra.domain.models.periodical import Fact, Overflow, SourceFailure, SourceFind
 from rra.domain.models.periodical_content import (
     DeepArticle,
     Lowered,
@@ -546,3 +546,42 @@ async def test_a_day_a_person_wrote_stands_when_the_item_tells_it():
     kept = i.content.flow.weeks[-1].lines[0]
     assert (kept.day, kept.happened) == (day, True)
     assert not any(p.code == "week" for p in flow.fix_problems(i, d.settings))
+
+
+class Refuses(FakePeriodicalSource):
+    """늘 연결되지 않는다."""
+
+    async def find(self, lane, period, fields):
+        return SourceFind(asked=[self.id], failed=[SourceFailure(source=self.id, reason="timeout")])
+
+
+async def test_the_hour_stays_until_the_last_week_is_really_gathered():
+    now, today = ["2027-01-31T00:30:00+00:00"], [date(2027, 1, 31)]
+    d = T.desk(clock=lambda: now[0], today=lambda: today[0])
+    first = (await gathered(d)).as_of
+    now[0], today[0] = "2027-02-03T00:00:00+00:00", date(2027, 2, 3)
+
+    async def again(choices):
+        i = d.get("monthly-202701")
+        weeks = [w.model_copy(update={"choice": c}) for w, c in zip(i.weeks, choices, strict=True)]
+        d.choose_weeks(T.OWNER, i.id, base_version=i.version, weeks=weeks)
+        assert (await d.do(T.OWNER, i.id, Step("find"))).status == "done"
+        return d.get(i.id)
+
+    good = d.sources
+    d.sources = {"fake": Refuses()}
+    assert (await again(["find"] * 5)).as_of == first  # 모든 자료원이 답하지 않았다
+    d.sources = good
+    assert (await again(["skip"] * 5)).as_of == first  # 아무 주도 찾지 않았다
+    assert (await again(["find"] * 4 + ["skip"])).as_of == first  # 말일이 든 주를 뺐다
+    assert (await again(["skip"] * 4 + ["find"])).as_of == ""
+
+
+async def test_a_fixed_weekly_of_the_last_week_ends_the_hour():
+    now, today = ["2027-01-31T00:30:00+00:00"], [date(2027, 1, 31)]
+    d = T.desk(clock=lambda: now[0], today=lambda: today[0])
+    assert (await gathered(d, "skip")).as_of
+    now[0], today[0] = "2027-02-03T00:00:00+00:00", date(2027, 2, 3)
+    await fixed_week(d, date(2027, 1, 27))
+    assert (await d.do(T.OWNER, "monthly-202701", Step("find"))).status == "done"
+    assert d.get("monthly-202701").as_of == ""
