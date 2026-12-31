@@ -33,7 +33,7 @@ export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { uns
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">확정할 때 모든 수와 조건을 출처와 다시 견주고, 칸을 넘친 글이 있는지 봅니다. 하나라도 있으면 확정되지 않습니다.</p>
-      {issue.layout === "fields6" && issue.content && <Meanings issue={issue} content={issue.content} busy={busy} dirty={unsaved} goToProblem={goToProblem} />}
+      {issue.layout && issue.content && <Meanings issue={issue} content={issue.content} busy={busy} dirty={unsaved} goToProblem={goToProblem} />}
       {issue.compare.enabled && issue.content && <Compare issue={issue} busy={busy} unsaved={unsaved} goToProblem={goToProblem} />}
       <ProblemList problems={others} onGo={goToProblem} onNotName={(key) => setName(key, true)} busy={locked} label="확정을 막는 것" />
       {issue.not_names.length > 0 && (

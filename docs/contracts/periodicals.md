@@ -68,6 +68,7 @@
 - `item` 은 `issue.studies` 의 자료다. 그 칸의 문장은 모두 `item` 을 출처로 달고, 함께 다는 것도 `studies` 의 자료여야 한다.
 - 월간 `implications` = `{lead, point, rows [{id, title, facts, reading, checked}]}`. 해석의 수는 위의 사실에 있는 것만. 담당자가 확인해야 확정된다.
 - 쪽 아래 출처는 그 쪽의 문장에서 센다 — 보내는 칸이 없다.
+- 고치는 모양의 응답에는 실은 연구의 목록 `studies`(번호·제목·기관·링크·출처 줄)가 있다. 고를 때의 기록은 `GET /{id}/studies` 에만 있다.
 - `problems` 의 코드 `ahead`: 자료는 예정인데 끝난 일로 쓴 글. 확정을 막는다. 소식의 `ahead`·`done` 은 자료를 읽을 때 서버가 적는다.
 - `studies[].study.fit`(같은 기술·까닭·핵심 장치와 근거·장단점)과 `results`(요약에 결과가 있는가)는 고를 때 쓰는 기록이고 인쇄하지 않는다.
 - `field_pages[].infographic` = `{title, subtitle, cards [{id, tag, title, steps, figures, bars, body}], sides [{id, better, title, body}], caution}`. `research` 와 함께 둘 수 없다. 출처는 `studies` 의 자료만. `bars[].against` 는 `""`(값) 또는 `base`(값 없음)·`more`·`less`(기준보다 몇 %). `caution` 이 비면 확정하지 못한다.

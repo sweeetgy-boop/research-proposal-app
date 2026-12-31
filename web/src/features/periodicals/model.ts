@@ -20,7 +20,7 @@ export const JOB_STATUS: Record<Job["status"], string> = {
   stopped: "멈췄습니다",
   interrupted: "도중에 끊겼습니다. 다시 눌러 주십시오",
 };
-const WHY: Record<LaneResult["failed"][number]["reason"], string> = {
+export const FAILED_WHY: Record<LaneResult["failed"][number]["reason"], string> = {
   connection: "연결하지 못함",
   timeout: "제때 답하지 않음",
   refused: "접속을 받아 주지 않음",
@@ -34,7 +34,7 @@ const sourceName = (about: About, id: string) => labelOf(about.sources, id, "그
 
 /** 연결하지 못한 자료원 — "없음"과 섞이지 않게 따로 보인다 */
 export const failuresOf = (lane: LaneResult, about: About): string[] => [
-  ...new Set(lane.failed.map((f) => `${sourceName(about, f.source)} — ${WHY[f.reason]}`)),
+  ...new Set(lane.failed.map((f) => `${sourceName(about, f.source)} — ${FAILED_WHY[f.reason]}`)),
 ];
 /** 갈래 하나의 결과 한 줄 */
 /** 월간에서 한 주의 주간호가 지금 어떤지 — 고를 때 보는 말. */
@@ -166,9 +166,9 @@ const OPTIONS: Record<string, Record<string, string>> = { kind: DIAGRAMS, shape:
 const PARTS: Record<string, string> = {
   title: "제목", heading: "소제목", body: "글", sentences: "글", lead: "머리글", lines: "줄", sources: "출처", item: "출처", figure: "큰 숫자", figure_note: "숫자의 설명", value: "수", unit: "단위",
   word: "낱말", kind: "도해의 틀", caption: "제목 옆 설명", condition: "조건", before: "왼쪽", after: "오른쪽", steps: "단계", bars: "막대", rows: "상태", label: "이름", name: "이름", note: "설명", state: "일어나는 일",
-  shape: "모양", arrows: "화살표", tone: "색", strong: "굵게·강조색", limit: "한계를 적은 글 표시", cases: "사례", basis: "근거", work: "할 일", use: "쓰임",
+  shape: "모양", arrows: "화살표", tone: "색", strong: "굵게·강조색", limit: "한계를 적은 글 표시", cases: "사례", basis: "근거", facts: "사실", reading: "뜻하는 바", topic: "주제어", point: "굵게 찍는 문장", work: "할 일", use: "쓰임",
 };
-const WHOLE: Record<string, string> = { highlights: "한눈에", accent: "강조색으로 보일 소식", news: "분야별 소식", insights: "시사점", proposals: "과제 제안", lead: "핵심 기사", flow: "한 달의 흐름", others: "그 밖의 소식", elsewhere: "다른 쪽에 실은 소식", meaning: "우리 연구원에 주는 의미", deep: "심층 주제" };
+const WHOLE: Record<string, string> = { highlights: "한눈에", accent: "강조색으로 보일 소식", news: "분야별 소식", insights: "시사점", proposals: "과제 제안", implications: "시사점", research: "연구 칸", lead: "핵심 기사", flow: "한 달의 흐름", others: "그 밖의 소식", elsewhere: "다른 쪽에 실은 소식", meaning: "우리 연구원에 주는 의미", deep: "심층 주제" };
 
 /** 종이의 자리 이름(서버의 `slots`)과 그 안에서 어디인지 */
 export function placeOf(path: string[], content: Content, slots: Record<string, string>): string {
@@ -217,7 +217,7 @@ export function textsIn(value: Json): string {
   if (!value || typeof value !== "object") return "";
   if (Array.isArray(value)) return value.map(textsIn).filter(Boolean).join(" ");
   const v = value as Obj;
-  const keys = ["title", "heading", "label", "name", "text", "value", "unit", "word", "note", "caption", "condition", "state", "figure", "measure", "body", "sentences", "basis", "work", "use", "lines", "cases", "before", "after", "steps", "bars", "rows"];
+  const keys = ["title", "heading", "label", "name", "text", "value", "unit", "word", "note", "caption", "condition", "state", "figure", "measure", "body", "sentences", "basis", "facts", "reading", "entries", "topic", "point", "work", "use", "lines", "cases", "before", "after", "steps", "bars", "rows"];
   return keys.map((k) => textsIn(v[k])).filter(Boolean).join(" ");
 }
 
@@ -250,6 +250,7 @@ export function toConfirm(c: Content): ToConfirm[] {
       ? [
           ...(c.insights.length ? [{ slot: "insights", heading: "", sentences: c.insights, notes: [], about: [], checked: c.insights_checked }] : []),
           ...c.proposals.map((p) => ({ slot: `proposals.${p.id}`, heading: p.title, sentences: p.basis, notes: [{ name: "할 일", text: p.work }, { name: "쓰임", text: p.use }], about: [], checked: p.checked })),
+          ...(c.implications?.rows ?? []).map((r) => ({ slot: `implications.${r.id}`, heading: r.title, sentences: r.facts.map((f) => f.text), notes: [{ name: "뜻하는 바", text: r.reading }], about: [], checked: r.checked })),
         ]
       : []),
   ];

@@ -11,6 +11,7 @@ import { useItemField, type About, type Content, type FieldPage, type Item, type
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
 import { labelOf, newSentence, pageSentences, pickedItems } from "./model";
 import { Here } from "./here";
+import { StudyFields } from "./Research";
 import { Confirm, Group, NewsSlots, Slot } from "./slots";
 import { Refused } from "./Unsaved";
 
@@ -71,6 +72,12 @@ function Page({ page: p, stored, others, kind, name, items, most, set }: { page:
             {(row, next, label) => <One label={label} value={row.text} onChange={(text) => next({ ...row, text })} />}
           </Rows>
         </Slot>
+        {issue.layout === "research6" ? (
+          <>
+            <StudyFields slot={at("research")} value={p.research} onChange={(research) => put({ research })} />
+            {p.infographic && <p className="px-3 text-sm text-muted-foreground">이 쪽에는 연구 인포그래픽이 있습니다. 여기서는 고칠 수 없습니다.</p>}
+          </>
+        ) : (
         <Slot slot={at("meaning")} name="우리 연구원에 주는 의미">
           {!meaning && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => put({ meaning: { id: "meaning", heading: "", sentences: [newSentence()], ai_proposal: true, checked: false } })}>
@@ -90,6 +97,7 @@ function Page({ page: p, stored, others, kind, name, items, most, set }: { page:
             </>
           )}
         </Slot>
+        )}
       </div>
     </details>
   );

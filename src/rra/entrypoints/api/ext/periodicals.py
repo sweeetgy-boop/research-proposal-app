@@ -309,6 +309,14 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
             }
             for i in issue.items
         ],
+        "studies": [
+            {
+                **i.model_dump(mode="json", exclude={"terms", "facts", "study"}),
+                "date_label": periods.date_label(i.published),
+                "source_line": layout.source_line(i),
+            }
+            for i in issue.studies
+        ],
         "picks": issue.picks,
         "lead": issue.lead,
         "weeks": [

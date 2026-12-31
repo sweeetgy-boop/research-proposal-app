@@ -150,7 +150,7 @@ class FakeStudyEditor:
             method = next((m for m in ("모의실험", "실험실 시험") if m in c.text), "")
             if method:
                 item = rules.method_from({"method": method, "method_basis": method}, item, c.text)
-            title = Sentence(text="지어낸 연구 한 건", sources=[item.id], by="ai")
+            title = Sentence(text="지어낸 연구", sources=[item.id], by="ai")
             rows.append((item, title, said))
         return Told(Research(topic=topic, entries=list(rules.entries(rows))), [r[0] for r in rows])
 

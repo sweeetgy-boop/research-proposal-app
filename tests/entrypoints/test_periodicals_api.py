@@ -670,6 +670,9 @@ async def test_studies_and_implications_follow_the_same_rule(tmp_path):
         content = ok(seen)["content"]
         page = next(p for p in content["field_pages"] if p["field"] == "track")
         assert page["research"]["entries"] and content["implications"]["rows"]
+        told = seen.json()["studies"]  # 출처를 고르는 데 쓴다 — 고를 때의 기록은 없다
+        assert {e["item"] for e in page["research"]["entries"]} <= {s["id"] for s in told}
+        assert not any({"study", "facts", "terms"} & s.keys() for s in told)
         assert not [w for w in working if w in seen.text]
         # 시사점의 "facts" 는 찍는 글이다. 자료의 수는 소식에만 있고 소식에는 그 칸이 없다
         assert seen.json()["items"] and not [i for i in seen.json()["items"] if "facts" in i]

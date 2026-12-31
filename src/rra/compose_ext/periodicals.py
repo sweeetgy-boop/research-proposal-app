@@ -11,7 +11,8 @@ NEEDS_PROJECTS = False  # 과제와 무관하다 — 부서의 간행물이다
 logger = logging.getLogger("rra.periodical")
 
 
-def build(parts):
+def build(parts, *, store=None, printing=None):
+    """`store`·`printing` 은 시험 도구만 준다 — 가짜 모드도 파일에 남기거나 진짜로 찍을 때."""
     from rra.domain.models.periodical_settings import PeriodicalSettings
 
     cfg = parts.feature_config("periodicals", PeriodicalSettings)
@@ -30,8 +31,8 @@ def build(parts):
     if writer is None:
         logger.warning("periodicals.not_ready part=writer")
         return None
-    pages, printer, hwpx = outer.printing(parts, cfg)
-    store, sources = _store(parts), outer.sources(parts, cfg)
+    pages, printer, hwpx = printing or outer.printing(parts, cfg)
+    store, sources = store or _store(parts), outer.sources(parts, cfg)
     return PeriodicalDesk(
         settings=cfg,
         store=store,

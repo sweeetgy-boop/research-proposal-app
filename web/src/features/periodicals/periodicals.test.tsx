@@ -364,6 +364,8 @@ describe("만드는 화면", () => {
     steps,
     lanes: [],
     items: [],
+    studies: [] as object[],
+    has_studies: false,
     picks: [],
     lead: "",
     weeks: [],
@@ -563,6 +565,71 @@ describe("만드는 화면", () => {
     await open({ [url]: paged });
     await go(/소식 고르기/);
     expect(screen.getByRole("button", { name: "글과 도해 다시 쓰기" })).toHaveAccessibleDescription(/아직 AI가 쓰지 않습니다/);
+  });
+
+  // ── 연구 칸과 시사점 (ADR 0152) ──
+  const studyBox = { topic: "지어낸 주제어", entries: [{ id: "s1", item: "n90", title: sentence("지어낸 연구"), body: [{ text: "지어낸 연구의 글이다.", sources: ["n90"], by: "ai", bold: [] }] }] };
+  const fact = (label: string, text: string) => ({ label, text: sentence(text) });
+  const implication = (id: string, title: string, checked = false) => ({ id, title, reading: "지어낸 해석이다.", facts: [fact("국내", "지어낸 사실이다."), fact("해외", "또 다른 사실이다.")], checked });
+  const candidate = (id: string, title: string, more: object = {}) => ({
+    id, side: "world", title, label: "", line: "지어낸 대학 · 2027. 1. 5.", source_line: "", url: "https://example.com/p", summary: "지어낸 초록이다.",
+    fit: { same: true, why: "둘 다 가상 장치를 다룬다", pro: "", con: "계산만 했다", clear: true, device: { device: "가상 장치", quote: "가상 장치가 핵심이다", item: "n1", title: "", url: "" } }, usable: true, notes: [], written: false, ...more,
+  });
+  const seat = { slot: "fields.vehicle.research", label: "차량", searched: true, stale: false, candidates: [candidate("c1", "첫째 후보"), candidate("c2", "둘째 후보"), candidate("c3", "못 싣는 후보", { usable: false, notes: ["나온 지 6달이 넘지 않은 자료만 실을 수 있습니다."] })], picks: [], chosen: false, query: { topic: "가상 장치", ko: ["가상 장치"], en: ["imaginary device"] }, found: 9, left_out: 6, failed: [{ source: "x", label: "가상 자료원", reason: "no_key" }] };
+  const studied = {
+    ...paged,
+    kind: "monthly",
+    layout: "research6",
+    has_studies: true,
+    studies: [{ id: "n90", title: "지어낸 연구의 원래 제목", url: "https://example.com/p", outlet: "", lane: "overseas" }],
+    content: {
+      ...monthly.content,
+      insights: [],
+      proposals: [],
+      field_pages: [{ ...paged.content.field_pages[0]!, meaning: null, research: studyBox, infographic: null }],
+      implications: { lead: "지어낸 앞말이다.", point: "", rows: [implication("r1", "첫째 시사점"), implication("r2", "둘째 시사점")] },
+    },
+    slots: { "fields.vehicle.research": "차량 연구 칸", "implications.r1": "시사점 1", "implications.r2": "시사점 2" },
+  };
+  const work = { seats: [seat], implied: { lead: "", point: "", rows: ["i1", "i2"].map((id) => ({ id, title: `지어낸 후보 ${id}`, reading: "지어낸 해석이다.", reason: "", facts: [{ label: "국내", text: "지어낸 사실이다.", sources: ["n1"] }], usable: true, notes: [], picked: false })) } };
+  const studying = (more: Record<string, unknown> = {}) => open({ [url]: studied, [`${url}/studies`]: work, ...more });
+
+  it("연구 후보 — 까닭과 함께 보이고, 고른 것과 고친 검색어를 보낸다", async () => {
+    const calls = await studying({ [`POST ${url}/ai/studies`]: { status: "running" } });
+    await go(/고치기/);
+    const box = await screen.findByTestId("seat-fields.vehicle.research");
+    await userEvent.click(within(box).getByText("차량"));
+    expect(box).toHaveTextContent("가상 자료원: 이용 신청이 아직 안 됨");
+    expect(box).toHaveTextContent("“가상 장치가 핵심이다”");
+    expect(within(box).getByRole("checkbox", { name: "고르기 — 못 싣는 후보" })).toBeDisabled();
+    await userEvent.click(within(box).getByRole("checkbox", { name: "고르기 — 첫째 후보" }));
+    await userEvent.click(within(box).getByRole("checkbox", { name: "고르기 — 둘째 후보" }));
+    await userEvent.click(within(box).getByRole("button", { name: "고르기 저장" }));
+    await waitFor(() => expect(sentBody(calls, "/studies")).toEqual({ slot: seat.slot, picks: ["c1", "c2"] }));
+    await userEvent.click(within(box).getByText("검색어를 고쳐 다시 찾기"));
+    await userEvent.type(within(box).getByLabelText(/국문 검색어/), ", 지어낸 말");
+    await userEvent.click(within(box).getByRole("button", { name: "다시 찾기" }));
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/ai/studies"))?.init?.body ?? "{}"))).toEqual({ slot: seat.slot, topic: "가상 장치", ko: ["가상 장치", "지어낸 말"], en: ["imaginary device"] }));
+    await expectNoA11yViolations(box);
+  });
+  it("시사점 — 고른 차례대로 넣고, 넣은 것은 하나씩 확인한다", async () => {
+    const calls = await studying({ [`${url}/implied`]: { ...studied, version: 4 } });
+    await go(/고치기/);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "고르기 — 지어낸 후보 i2" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "고르기 — 지어낸 후보 i1" }));
+    await userEvent.click(screen.getByRole("button", { name: "고른 시사점 넣기" }));
+    await waitFor(() => expect(sentBody(calls, "/implied")).toEqual({ base_version: 3, picks: ["i2", "i1"] }));
+    expect(toConfirm(studied.content as unknown as Content).map((x) => x.slot)).toEqual(["implications.r1", "implications.r2"]);
+    expect(screen.queryByText("시사점과 과제 제안")).toBeNull();
+  });
+  it("연구 칸 — 글을 고치면 저장하지 않은 동안 후보를 바꿀 수 없다", async () => {
+    const calls = await studying({ [`${url}/content`]: { ...studied, version: 4 } });
+    await go(/고치기/);
+    await screen.findByTestId("seat-fields.vehicle.research");
+    fireEvent.change(screen.getByDisplayValue("지어낸 연구의 글이다."), { target: { value: "고친 연구의 글이다." } });
+    expect(screen.getByRole("button", { name: "고른 연구의 글 쓰기" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "저장", hidden: true }));
+    await waitFor(() => expect(sentBody(calls, "/content").content?.field_pages[0].research.entries[0].body[0].text).toBe("고친 연구의 글이다."));
   });
   it("글이 없는 초안은 모양을 바꾸기 전에 글을 쓰게 한다", async () => {
     await open({ [url]: { ...making, content: null, layout: "", can_convert: true } });

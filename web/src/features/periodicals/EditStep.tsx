@@ -17,6 +17,8 @@ import type { StepProps } from "./Maker";
 import { newProposalId, newSentence, pageSentences, pickedItems, placeOf, slotId } from "./model";
 import { Pages } from "./Pages";
 import { Picked } from "./picked";
+import { ImplicationFields, StudyFields } from "./Research";
+import { Studies } from "./Studies";
 import { ProblemList } from "./ProblemList";
 import { Confirm, Group, NewsSlots, Slot } from "./slots";
 import { useDraft, type Draft } from "./useDraft";
@@ -130,7 +132,8 @@ function SourceTitles({ items, onDirty }: { items: Item[]; onDirty: StepProps["o
 function WeeklyFields({ content: c, edit }: { content: Weekly; edit: (change: (c: Weekly) => Weekly) => void }) {
   const lead = (next: Partial<Weekly["lead"]>) => edit((x) => ({ ...x, lead: { ...x.lead, ...next } }));
   const { meaning } = c.lead;
-  const stored = React.useContext(Here)!.issue.content as Weekly;
+  const { layout, content } = React.useContext(Here)!.issue;
+  const stored = content as Weekly;
   return (
     <Group title="핵심 기사">
       <Slot slot="lead.title">
@@ -146,11 +149,15 @@ function WeeklyFields({ content: c, edit }: { content: Weekly; edit: (change: (c
         <Figure value={c.lead.figure} onChange={(figure) => lead({ figure })} />
         <Sentences label="숫자의 설명" value={c.lead.figure_note} onChange={(figure_note) => lead({ figure_note })} />
       </Slot>
-      <Slot slot="lead.meaning">
-        <Confirm slot="lead.meaning" checked={stored.lead.meaning.checked} />
-        <Text label="소제목" value={meaning.heading} onChange={(heading) => lead({ meaning: { ...meaning, heading } })} />
-        <Sentences label="글" value={meaning.sentences} onChange={(sentences) => lead({ meaning: { ...meaning, sentences } })} />
-      </Slot>
+      {layout === "research6" ? (
+        <StudyFields slot="lead.research" value={c.lead.research} onChange={(research) => lead({ research })} />
+      ) : (
+        <Slot slot="lead.meaning">
+          <Confirm slot="lead.meaning" checked={stored.lead.meaning.checked} />
+          <Text label="소제목" value={meaning.heading} onChange={(heading) => lead({ meaning: { ...meaning, heading } })} />
+          <Sentences label="글" value={meaning.sentences} onChange={(sentences) => lead({ meaning: { ...meaning, sentences } })} />
+        </Slot>
+      )}
     </Group>
   );
 }
@@ -196,7 +203,6 @@ function LoweredText() {
 
 function MonthlyFields({ content: c, edit, most, children }: { content: Monthly; /** 종이에서 시사점 앞에 오는 분야 쪽 */ children: React.ReactNode; /** 과제 제안의 상한 */ most: number; edit: (change: (c: Monthly) => Monthly) => void }) {
   const { issue, busy } = React.useContext(Here)!;
-  const stored = issue.content as Monthly;
   const deep = (next: Partial<Monthly["deep"]>) => edit((x) => ({ ...x, deep: { ...x.deep, ...next } }));
   const labels = new Map(issue.weeks.map((w) => [w.start, w.label]));
   return (
@@ -263,39 +269,47 @@ function MonthlyFields({ content: c, edit, most, children }: { content: Monthly;
         ))}
       </Group>
       {children}
-      <Group title="시사점과 과제 제안">
-        <Slot slot="insights">
-          {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} />}
-          <Sentences label="시사점" value={c.insights} onChange={(insights) => edit((x) => ({ ...x, insights }))} />
-        </Slot>
-        {c.proposals.map((p) => {
-          const put = (next: Partial<typeof p>) => edit((x) => ({ ...x, proposals: swap(p.id, { ...p, ...next })(x.proposals) }));
-          const saved = stored.proposals.find((x) => x.id === p.id);
-          return (
-            <Slot key={p.id} slot={`proposals.${p.id}`}>
-              <Confirm slot={`proposals.${p.id}`} checked={saved?.checked ?? false} />
-              <Text label="과제 이름" value={p.title} onChange={(title) => put({ title })} />
-              <Sentences label="근거" value={p.basis} onChange={(basis) => put({ basis })} />
-              <Text label="할 일" rows={3} value={p.work} onChange={(work) => put({ work })} />
-              <Text label="쓰임" rows={2} value={p.use} onChange={(use) => put({ use })} />
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => edit((x) => ({ ...x, proposals: x.proposals.filter((y) => y.id !== p.id) }))}>
-                <Trash2 aria-hidden="true" />이 제안 빼기
-              </Button>
-            </Slot>
-          );
-        })}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy || c.proposals.length >= most}
-          onClick={() => edit((x) => ({ ...x, proposals: [...x.proposals, { id: newProposalId(x.proposals), title: "", basis: [newSentence()], work: "", use: "", ai_proposal: true, checked: false }] }))}
-        >
-          <Plus aria-hidden="true" />
-          과제 제안 더하기
-        </Button>
-        {c.proposals.length >= most && <p className="text-sm text-muted-foreground">과제 제안은 {most}건까지 싣습니다.</p>}
-      </Group>
+      {issue.layout === "research6" ? <ImplicationFields content={c} edit={edit} /> : <Ideas content={c} edit={edit} most={most} />}
     </>
+  );
+}
+
+function Ideas({ content: c, edit, most }: { content: Monthly; most: number; edit: (change: (c: Monthly) => Monthly) => void }) {
+  const { issue, busy } = React.useContext(Here)!;
+  const stored = issue.content as Monthly;
+  return (
+    <Group title="시사점과 과제 제안">
+      <Slot slot="insights">
+        {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} />}
+        <Sentences label="시사점" value={c.insights} onChange={(insights) => edit((x) => ({ ...x, insights }))} />
+      </Slot>
+      {c.proposals.map((p) => {
+        const put = (next: Partial<typeof p>) => edit((x) => ({ ...x, proposals: swap(p.id, { ...p, ...next })(x.proposals) }));
+        const saved = stored.proposals.find((x) => x.id === p.id);
+        return (
+          <Slot key={p.id} slot={`proposals.${p.id}`}>
+            <Confirm slot={`proposals.${p.id}`} checked={saved?.checked ?? false} />
+            <Text label="과제 이름" value={p.title} onChange={(title) => put({ title })} />
+            <Sentences label="근거" value={p.basis} onChange={(basis) => put({ basis })} />
+            <Text label="할 일" rows={3} value={p.work} onChange={(work) => put({ work })} />
+            <Text label="쓰임" rows={2} value={p.use} onChange={(use) => put({ use })} />
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => edit((x) => ({ ...x, proposals: x.proposals.filter((y) => y.id !== p.id) }))}>
+              <Trash2 aria-hidden="true" />이 제안 빼기
+            </Button>
+          </Slot>
+        );
+      })}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy || c.proposals.length >= most}
+        onClick={() => edit((x) => ({ ...x, proposals: [...x.proposals, { id: newProposalId(x.proposals), title: "", basis: [newSentence()], work: "", use: "", ai_proposal: true, checked: false }] }))}
+      >
+        <Plus aria-hidden="true" />
+        과제 제안 더하기
+      </Button>
+      {c.proposals.length >= most && <p className="text-sm text-muted-foreground">과제 제안은 {most}건까지 싣습니다.</p>}
+    </Group>
   );
 }
 
@@ -319,7 +333,7 @@ export function EditStep({ issue, about, busy, goTo, draft, refusal, shown, onDi
   const titleOf = (id: string) => issue.items.find((i) => i.id === id)?.title ?? c.highlights.find((h) => h.id === id)?.title.text;
   const edit = <T extends Content>(change: (x: T) => T) => draft.edit((x) => change(x as T));
   // 분야마다 한 쪽인 호는 '분야별 소식' 대신 분야 쪽이 있다
-  const paged = issue.layout === "fields6";
+  const paged = !!issue.layout;
   const used = new Set((paged ? c.field_pages.flatMap(pageSentences) : c.news.flatMap((r) => [r.title, ...r.body])).flatMap((s) => s.sources));
   const spare = items.filter((i) => !used.has(i.id));
   const pages = paged && <FieldPages pages={c.field_pages} kind={c.kind} about={about} items={spare} set={(change) => edit((x) => ({ ...x, field_pages: change(x.field_pages) }))} />;
@@ -329,6 +343,7 @@ export function EditStep({ issue, about, busy, goTo, draft, refusal, shown, onDi
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
           <div className="min-w-0 space-y-5">
             <p className="text-sm text-muted-foreground">칸을 눌러 열고 고칩니다. 문장마다 출처가 있어야 하고, 출처에 없는 수는 저장되지 않습니다.</p>
+            {issue.has_studies && <Studies issue={issue} busy={busy} dirty={draft.dirty} />}
             <Highlights rows={c.highlights} accent={c.accent} set={(change) => edit((x) => ({ ...x, highlights: change(x.highlights) }))} setAccent={(accent) => edit((x) => ({ ...x, accent }))} />
             {c.kind === "weekly" ? (
               <>
