@@ -37,7 +37,8 @@ PARTS = {
 
 def new_layout(cfg: PeriodicalSettings) -> IssueLayout:
     """지금 새로 만드는 호의 모양."""
-    return BY_FIELD if cfg.field_pages.enabled else ""
+    own = cfg.field_pages
+    return BY_FIELD if own.enabled and own.for_new else ""
 
 
 def specs(cfg: PeriodicalSettings, issue: Issue) -> Sequence[FieldSpec]:
@@ -142,6 +143,19 @@ def main_items(content: Content) -> dict[str, str]:
         said = [deep.title, *deep.body, *(c.text for s in deep.stages for c in s.cases)]
         return {i: "deep" for s in said for i in s.sources}
     return {i: "lead" for s in (content.lead.title, *content.lead.body) for i in s.sources}
+
+
+def main_pages(content: Content) -> dict[str, set[int]]:
+    """핵심 기사·심층 주제의 소식 → 실린 쪽. 분야 쪽의 "3쪽에서 다뤘다" 를 여기에 견준다."""
+    if isinstance(content, WeeklyContent):
+        return {i: {3} for i in main_items(content)}
+    out: dict[str, set[int]] = {i: {4} for i in main_items(content)}
+    deep = content.deep
+    notes = [s for n in (deep.dark, *deep.notes) for s in (n.title, *n.body)]
+    for part in (*deep.diagrams, *notes):
+        for i in part.sources:
+            out.setdefault(i, set()).add(5)
+    return out
 
 
 def turned(issue: Issue, to: IssueLayout, cfg: PeriodicalSettings) -> tuple[Issue, list[str]]:

@@ -35,7 +35,17 @@ SHAPED: dict[str, Any] = {
     "variant": "adopted",
     "ids": _PHOTO,
     "cells": [],  # 편집 화면(ADR 0132)이 보내는 글 — 문서를 여는 번호가 아니다
+    "issue_id": "weekly-20260101",  # 정기 보고서의 호(ADR 0147) — 문서 번호가 아니다
     "blocks": [],  # 편집 화면에서 AI 로 고칠 문단(ADR 0134) — 위와 같다
+}
+
+# 이름이 흔해 모든 경로에 걸면 안 되는 칸 — 그 경로에서만. 문서 번호가 들어갈 칸은 적지 않는다
+_PERIODICAL = "/v1/periodicals/{issue_id}"
+SHAPED_AT: dict[tuple[str, str], dict[str, Any]] = {
+    ("PUT", f"{_PERIODICAL}/content"): {"content": {"kind": "weekly"}},
+    ("PUT", f"{_PERIODICAL}/compared"): {"keys": ["0" * 16]},
+    ("PUT", f"{_PERIODICAL}/names"): {"key": "0" * 16},
+    ("PUT", f"{_PERIODICAL}/weeks/kept"): {"issues": ["weekly-20260101"]},
 }
 
 
@@ -236,10 +246,12 @@ async def probe(app, client, headers, ids: dict[str, str], *, write: bool = True
             url = path
             for p in params:
                 if p["in"] == "path":
-                    value = known.get(p["name"], fill(p.get("schema", {}), schemas, {}, doc_id))
+                    value = _named(p["name"], p.get("schema", {}), schemas, known, doc_id)
                     url = url.replace(f"{{{p['name']}}}", str(value))
             body = op.get("requestBody", {}).get("content", {}).get("application/json")
             kw = {"json": fill(body.get("schema", {}), schemas, known, doc_id)} if body else {}
+            if shaped := SHAPED_AT.get((method, path)):
+                kw["json"] |= shaped
             if (key := repr((url, query, kw))) in done:
                 continue
             done.add(key)

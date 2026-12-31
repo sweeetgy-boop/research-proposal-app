@@ -226,7 +226,7 @@ def source_line(item: NewsItem) -> str:
     return ", ".join(p for p in parts if p)
 
 
-def _pages(content: Content) -> dict[str, int]:
+def _pages(content: Content, items: Mapping[str, NewsItem]) -> dict[str, int]:
     """'한눈에' 의 소식이 이어지는 쪽 — 핵심 기사가 먼저, 다음이 분야별 소식."""
     lead: set[str] = set()
     news: dict[str, int] = {}  # 소식 → 쪽
@@ -245,7 +245,8 @@ def _pages(content: Content) -> dict[str, int]:
         if own & lead:
             out[h.id] = LEAD_PAGE[content.kind]
         elif found := [page for i, page in news.items() if i in own]:
-            out[h.id] = found[0]
+            home = [at[items[i].field] for i in own if i in items and items[i].field in at]
+            out[h.id] = next((p for p in home if p in found), found[0])
     return out
 
 
@@ -340,12 +341,14 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     return [*out, words.cover_note]
 
 
-def field_state(issue: Issue, field: str, cfg: PeriodicalSettings) -> tuple[str, str]:
-    """고른 소식이 없는 분야에 적는 말과 찾아본 자료원. 찾지 않은 것, 찾았지만 없는 것, 연결하지
+def field_state(issue: Issue, page: FieldPage, cfg: PeriodicalSettings) -> tuple[str, str]:
+    """소식이 없는 분야에 적는 말과 찾아본 자료원. 찾지 않은 것, 찾았지만 없는 것, 연결하지
     못한 것을 나눈다."""
-    if fields.picked_in(issue, field):
+    if any(text for _, text, _ in _field(page)):
         return "", ""
-    words = cfg.wording
+    words, field = cfg.wording, page.field
+    if fields.picked_in(issue, field):
+        return words.field_unwritten, ""
     asked = list(dict.fromkeys(x for r in issue.lanes for x in r.asked))
     failed = {f.source for r in issue.lanes for f in r.failed}
     labels = {s.id: s.label for s in cfg.sources}
@@ -370,7 +373,7 @@ def field_heads(issue: Issue, content: Content, cfg: PeriodicalSettings) -> list
     out = []
     at = fields.pages(content)
     for n, p in enumerate(content.field_pages, 1):
-        empty, searched = field_state(issue, p.field, cfg)
+        empty, searched = field_state(issue, p, cfg)
         head = SheetField(field=p.field, number=n, label=p.label or p.field, page=at[p.field])
         out.append(head.model_copy(update={"empty": empty, "searched": searched}))
     return out
@@ -452,7 +455,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         numbers=numbers,
         lane_labels={x.id: x.label for x in cfg.lanes},
         field_labels={x.id: x.label for x in cfg.fields},
-        pages=_pages(content),
+        pages=_pages(content, items),
         layout=issue.layout,
         fields=field_heads(issue, content, cfg) if by_field else [],
         see={"deep" if monthly else "lead": LEAD_PAGE[issue.kind]} if by_field else {},
