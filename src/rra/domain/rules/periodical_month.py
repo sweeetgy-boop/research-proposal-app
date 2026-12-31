@@ -329,7 +329,8 @@ def _tells(item: NewsItem, day: date) -> bool:
     span = rf"(?<!\d){day.day}일\s?(?:간|동안|이내|이상|안에|만에|뒤|후)"
     if re.search(span, f"{item.title}\n{item.summary}"):
         return False
-    return any(f.text == f"{day.day}일" and not f.conditions for f in item.facts)
+    said = (f"{day.day}일", f"지난 {day.day}일")
+    return any(f.text in said and not f.conditions for f in item.facts)
 
 
 def _event_day(line: DayLine, known: Collection[tuple[date, str]]) -> bool:

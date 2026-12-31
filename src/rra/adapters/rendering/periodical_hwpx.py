@@ -23,6 +23,7 @@ from rra.application.ports.periodical_print import PrintFailed
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report_settings import PageSettings
 from rra.domain.models.periodical_content import (
+    FieldPage,
     LeadArticle,
     MonthlyContent,
     NewsRow,
@@ -31,7 +32,7 @@ from rra.domain.models.periodical_content import (
     WeeklyContent,
 )
 from rra.domain.models.periodical_diagram import Diagram
-from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField
 from rra.domain.rules.periodical_drawing import Words, draw
 from rra.domain.rules.periodical_layout import INSIGHTS
 
@@ -57,7 +58,7 @@ class PeriodicalHwpx:
         page.glance()
         if isinstance(content, WeeklyContent):
             page.lead(content.lead)
-            page.news(content.news)
+            page.fields() if sheet.fields else page.news(content.news)
         else:
             page.month(content)
         page.ending()
@@ -178,11 +179,11 @@ class _Body:
         ))  # fmt: skip
 
     def table(self, head: Sequence[str], rows: Sequence[Sequence[str | Pieces]],
-              shares: Sequence[int]) -> None:  # fmt: skip
+              shares: Sequence[int], looks: Sequence[Look] = ()) -> None:  # fmt: skip
         if not rows:
             return
         widths = [self.width * s // sum(shares) for s in shares]
-        looks = (self.cell_mark, self.cell_name, self.cell)
+        looks = looks or (self.cell_mark, self.cell_name, self.cell)
         cells = [Cell(0, c, 1, 1, (t,), self.cell_head, fill=True, head=True)
                  for c, t in enumerate(head)]  # fmt: skip
         for r, row in enumerate(rows, 1):
@@ -283,12 +284,7 @@ class _Body:
             self.diagram(dark[1])
         for note in deep.notes:
             self.aside(note)
-        groups = T.by_field(self.sheet, content.news)
-        self.put(T.NEWS, self.h1, new_page=True)
-        self.table(("분야", "소식", "내용"), [
-            (name if not n else "", r.title.text, self.said(r.body, r.title.sources))
-            for name, rows in groups for n, r in enumerate(rows)
-        ], (18, 30, 52))  # fmt: skip
+        self.fields() if self.sheet.fields else self.month_news(content)
         self.put(T.PROPOSALS, self.h1, new_page=True)
         if content.insights and not content.insights_checked:
             self.put(f"{INSIGHTS} ({T.AI_TAG})", self.h3)
@@ -300,6 +296,14 @@ class _Body:
                 self.put(self.named(name, ((text, False),) if text else ()), self.body)
         self.put(self.sheet.proposal_note, self.small)
 
+    def month_news(self, content: MonthlyContent) -> None:
+        groups = T.by_field(self.sheet, content.news)
+        self.put(T.NEWS, self.h1, new_page=True)
+        self.table(("분야", "소식", "내용"), [
+            (name if not n else "", r.title.text, self.said(r.body, r.title.sources))
+            for name, rows in groups for n, r in enumerate(rows)
+        ], (18, 30, 52))  # fmt: skip
+
     def aside(self, note: NoteBlock) -> None:
         self.put(note.title.text, self.h3)
         self.put(self.said(note.body, note.title.sources), self.body)
@@ -308,6 +312,48 @@ class _Body:
     def named(name: str, text: Pieces) -> Pieces:
         """ "이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
         return ((f"{name}: ", False), *text) if name and text else text
+
+    def fields(self) -> None:
+        """분야마다 한 쪽 — PDF 와 같은 차례. 짧은 소식과 일정은 표로."""
+        made = {p.field: p for p in self.sheet.content.field_pages}
+        for head in self.sheet.fields:
+            self.field_page(head, made.get(head.field) or FieldPage(field=head.field))
+
+    def field_page(self, head: SheetField, p: FieldPage) -> None:
+        self.put(f"{head.number}. {head.label}", self.h1, new_page=True)
+        self.put(self.said([p.summary]), self.body)
+        self.put(head.empty, self.h3)
+        self.put(head.searched, self.body)
+        self.put(" ".join(x for x in T.figure(p.figure, apart=True) if x), self.big)
+        self.put(self.said(p.figure_note, [p.figure.item]), self.small)
+        self.put(p.title.text, self.h2)
+        self.put(T.related(self.sheet, p.title.sources), self.small)
+        self.put(self.said(p.body, p.title.sources), self.body)
+        if p.diagram is not None:
+            self.diagram(p.diagram)
+        rows: list[tuple[str | Pieces, ...]] = []
+        for r in p.others:
+            above = r.title.sources
+            name = "\n".join(x for x in (r.title.text, T.related(self.sheet, above)) if x)
+            rows.append((name, self.said(r.body, above)))
+        rows += [(T.see(self.sheet, e), self.said([e.text])) for e in p.elsewhere]
+        self.pairs("소식", rows)
+        if p.ahead:
+            self.put(T.AHEAD, self.h3)
+            self.pairs("때", [(x.when, self.said([x.text])) for x in p.ahead])
+        if p.past:
+            self.put(f"{T.PAST} ({T.PAST_TAG})", self.h3)
+        for x in p.past:
+            lines = (x.title, T.past_source(x), x.url)
+            self.put("\n".join(t for t in lines if t), self.source)
+        if p.meaning is not None and p.meaning.sentences:
+            tag = "" if p.meaning.checked else f" ({T.AI_TAG})"
+            self.put(T.meaning_heading(self.sheet, p.meaning) + tag, self.h3)
+            self.put(self.said(p.meaning.sentences), self.body)
+
+    def pairs(self, name: str, rows: Sequence[Sequence[str | Pieces]]) -> None:
+        """이름과 내용, 두 칸짜리 표."""
+        self.table((name, "내용"), rows, (30, 70), (self.cell_name, self.cell))
 
     def news(self, news: Sequence[NewsRow]) -> None:
         self.put(T.NEWS, self.h1, new_page=True)
@@ -327,13 +373,14 @@ class _Body:
     def ending(self) -> None:
         """출처와 "읽기 전에"."""
         if self.sheet.sources:
-            monthly = self.sheet.kind == "monthly"
-            self.put(T.SOURCES, self.h1 if monthly else self.h3, new_page=monthly)
+            own = self.sheet.kind == "monthly" or bool(self.sheet.fields)  # 출처만의 쪽
+            self.put(T.SOURCES, self.h1 if own else self.h3, new_page=own)
         for s in self.sheet.sources:
             self.put(f"[{s.number}] {s.text}" + (f"\n{s.url}" if s.url else ""), self.source)
         if self.sheet.notes:
             self.put(self.sheet.notes_heading, self.h3)
-        for note in self.sheet.notes:
+        gaps = self.sheet.gaps if self.sheet.fields else ()  # 옛 모양은 소식 표에 적는다
+        for note in (*(f"{g.label}: {g.text}" for g in gaps), *self.sheet.notes):
             self.put(note, self.small)
 
     # ── 파일 ──────────────────────────────────────────────

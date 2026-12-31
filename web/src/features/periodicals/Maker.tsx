@@ -17,6 +17,7 @@ import { Files } from "./Files";
 import { FindStep } from "./FindStep";
 import { FixStep } from "./FixStep";
 import { JOB_NAME, JOB_STATUS, anchorOf, stepOfSlot, usd } from "./model";
+import { LayoutCard } from "./LayoutCard";
 import { PickStep } from "./PickStep";
 import { PlanStep } from "./PlanStep";
 import { useDraft, type Report } from "./useDraft";
@@ -136,7 +137,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     setStep(stepOfSlot(p.slot, p.code, issue.items));
     requestAnimationFrame(() => {
       const el = document.getElementById(anchorOf(p.slot, p.code, issue.items)) ?? document.getElementById("step-title");
-      el?.closest("details")?.setAttribute("open", "");
+      for (let box = el?.closest("details"); box; box = box.parentElement?.closest("details")) box.setAttribute("open", "");
       el?.scrollIntoView?.({ block: "center" });
       el?.focus({ preventScroll: true });
     });
@@ -196,6 +197,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
           ))}
         </ol>
       </nav>
+      <LayoutCard issue={issue} busy={busy} unsaved={anyUnsaved} />
       {job && <JobBar issue={issue} job={job} />}
       <h2 id="step-title" tabIndex={-1} className="text-xl font-bold outline-none">
         {title}

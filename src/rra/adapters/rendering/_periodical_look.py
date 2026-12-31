@@ -29,10 +29,11 @@ def inks(palette: Palette, *, dark: bool = False) -> dict[Ink, str]:
         plain: tuple[Ink, ...] = ("ink", "body", "muted", "line", "soft", "second", "second_text")
         return {
             **dict.fromkeys(plain, p.on_dark),
+            "calm": p.on_dark,
             "accent": p.dark_accent, "accent_text": p.dark_accent, "ground": p.dark,
         }  # fmt: skip
     return {
         "ink": p.ink, "body": p.body, "muted": p.muted, "line": p.line, "soft": p.soft,
         "accent": p.accent, "accent_text": p.accent_text, "second": p.second,
-        "second_text": p.second_text, "ground": p.box,
+        "second_text": p.second_text, "ground": p.box, "calm": p.calm or p.soft,
     }  # fmt: skip

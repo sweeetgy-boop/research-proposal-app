@@ -23,10 +23,11 @@ from rra.domain.models.periodical_diagram import ItemId, Measure
 
 IssueKind = Literal["weekly", "monthly"]
 ISSUE_KINDS: tuple[IssueKind, ...] = ("weekly", "monthly")
+IssueLayout = Literal["", "fields6"]  # fields6: 분야마다 한 쪽
 IssueStatus = Literal["draft", "fixed"]
 DatePrecision = Literal["day", "month", "year"]
 ISSUE_ID = r"^(?:weekly-\d{8}|monthly-\d{6})$"
-FORMAT = 2  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
+FORMAT = 3  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
 DEFAULT_COVER = "default"  # Cover.image — 기본 표지를 골랐다
 
 IssueId = Annotated[str, Field(pattern=ISSUE_ID)]
@@ -130,6 +131,10 @@ class NewsItem(_Model):
     source: Key | Literal[""] = ""  # 직접 넣은 것은 빈칸
     lane: Key
     field: str = Field(default="", max_length=40)
+    # 분야마다 한 쪽씩인 호에만 — 그 분야에 넣은 까닭, 따로 다는 꼬리표, 함께 걸리는 다른 분야
+    field_reason: str = Field(default="", max_length=200)
+    tags: list[Key] = Field(default_factory=list, max_length=5)
+    related: list[Key] = Field(default_factory=list, max_length=5)
     title: str = Field(min_length=1, max_length=1000)
     outlet: str = Field(default="", max_length=300)
     published: SourceDate
@@ -322,6 +327,8 @@ class Issue(_Model):
     id: IssueId
     format: int = Field(default=FORMAT, ge=1)
     period: Period
+    # 쪽의 모양 — 비면 옛 모양(4쪽·8쪽). 새 호를 만들 때 정하고, 초안은 담당자가 바꿀 수 있다
+    layout: IssueLayout = ""
     status: IssueStatus = "draft"
     version: int = Field(default=1, ge=1)
     number: int | None = Field(default=None, ge=1)  # 호수
@@ -342,6 +349,7 @@ class Issue(_Model):
     lead: ItemId | Literal[""] = ""  # 핵심 기사로 고른 소식. 비우면 AI 가 고른다
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
+    shelved: Content | None = None  # 다른 모양으로 쓴 글 — 모양을 되돌리면 이것이 돌아온다
     compared: list[Compared] = Field(default_factory=list, max_length=3000)
     not_names: list[NotAName] = Field(default_factory=list, max_length=500)
     # 월간에만
@@ -371,7 +379,8 @@ class Overflow(_Model):
     `highlights.<id>` · `news.<id>` · `sources` · `notes`, 쪽 전체가 넘치면 `page.<쪽>`.
     주간 `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` · `lead.meaning`.
     월간 `flow` · `flow.<그 주의 첫날>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
-    `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`."""
+    `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`.
+    분야 한 쪽 `fields.<분야>.summary|figure|main|diagram|others.<id>|elsewhere|meaning`."""
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이

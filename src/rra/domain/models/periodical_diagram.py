@@ -88,6 +88,7 @@ class Principle(_Diagram):
 class Bar(_Model):
     label: Line = ""
     note: Line = ""  # 이름 아래의 작은 글
+    about: str = Field(default="", max_length=10)  # 값 앞에 — "약"
     measure: Measure = Field(default_factory=Measure)
     strong: bool = False  # 강조색으로
 

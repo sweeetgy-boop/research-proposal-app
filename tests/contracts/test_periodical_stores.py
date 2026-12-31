@@ -263,6 +263,21 @@ def test_the_version_before_cannot_open_our_month(files):
         old.old_read(data | {"format": 1})
 
 
+def test_an_older_app_only_reads_an_issue_with_field_pages(files):
+    """분야마다 한 쪽인 호 (ADR 0149) — 되돌린 앱은 읽기만 하고 파일을 고치지 않는다."""
+    from tests.periodical_sample import field_sheet
+
+    made = field_sheet().content
+    one = week(layout="fields6", items=[news(1), news(2)], picks=["n1"], content=made)
+    files.create(one.model_copy(update={"shelved": made.model_copy(update={"field_pages": []})}))
+    data = json.loads((files.root / W1 / "issue.json").read_text())
+    seen, may_save = old.old_read(data)
+    assert not may_save and seen.id == W1 and [i.id for i in seen.items] == ["n1", "n2"]
+    assert len(seen.content.highlights) == len(made.highlights)
+    with pytest.raises(ValueError):  # 판 번호를 올리지 않았다면 통째로 열지 못한다
+        old.old_read(data | {"format": 1})
+
+
 def test_an_unknown_part_in_todays_shape_is_a_broken_file(files):
     files.create(week())
     path = files.root / W1 / "issue.json"

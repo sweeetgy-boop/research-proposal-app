@@ -105,6 +105,8 @@ _MODEL_SCALE = re.compile(
     r"(?<![\d:])1\s?:\s?(\d{1,4})(?=[\s-]?(?:scale|축척|축소|모형|크기))", re.IGNORECASE
 )
 _DOTTED = re.compile(r"(?<![\d.])(\d{4})([-./])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)\.?")
+# "`11) 350", "’38년까지" — 공공기관 보도자료가 해를 적는 꼴
+_SHORT_YEAR = re.compile(r"(?<![\w`'’‘])[`'’‘]([0-4]\d)(?:년|(?=\)|\s?[~∼–]|\.\s?\d))")
 _FIGURES = re.compile(r"(?<![가-힣])(한|두|세|네|\d)\s*자릿?\s*수")  # "두 자릿수"
 _TRILLION = re.compile(  # "1.2조" — "근로기준법 1조" 의 조는 아니다
     rf"({_NUM})조(?!\s*[\d원달유파엔])(?=(?<=\.\d조)|(?<=\.\d\d조)|\s*(?:[.,)]|$|규모|투[입자]))"
@@ -171,6 +173,7 @@ def canonical(text: str) -> str:
     text = _FIGURES.sub(
         lambda m: f"{ {'한': 1, '두': 2, '세': 3, '네': 4}.get(m[1], m[1]) }자릿수", text
     )
+    text = _SHORT_YEAR.sub(r"20\1년", text)
     text = _DOTTED.sub(lambda m: f"{m[1]}년 {int(m[3])}월 {int(m[4])}일", text)
     text = _TRILLION.sub(r"\1조 원", text)
     text = re.sub(r"(?<![가-힣])한 해 전", "지난해", text)
@@ -260,6 +263,8 @@ def _ranged(text: str, found: Sequence[edit_measures.Measure], n: int) -> str:
     if m.unit or n + 1 == len(found):
         return ""
     after = found[n + 1]
+    if after.unit == "year" and "→" in text[m.end : after.start] and not _yearlike(m.raw):
+        return ""  # "2011년 350 → 2019년 90"
     if not after.unit or _RANGE.fullmatch(text[m.end : after.start]) is None:
         return ""
     unit = _SCALED.sub("", after.shown, count=1).strip()
@@ -277,7 +282,8 @@ def _numbers(text: str) -> tuple[_Span, ...]:
     않는다."""
     found = _measures(text)
     spans: list[tuple[str, int, int]] = []
-    dates = [(m.start(), m.end()) for m in _DAY_OF.finditer(text)]
+    whole = (*_DAY_OF.finditer(text), *_SHIFT.finditer(text), *_LAST_DAY.finditer(text))
+    dates = [(m.start(), m.end()) for m in whole]
     spans += [(" ".join(text[s:e].split()), s, e) for s, e in dates]
     for n, m in enumerate(found):
         if any(s <= m.start and m.end <= e for s, e in dates):
@@ -290,6 +296,8 @@ def _numbers(text: str) -> tuple[_Span, ...]:
         elif said := _tail(text, m)[1]:
             shown += said
             end += len(said)
+        elif m.unit and _AROUND.match(text, m.end):  # "7분대" 는 7분이 아니다
+            shown, end = shown + "대", end + 1
         if text[:start].endswith("시속 ") and m.unit == "length":
             shown, start = f"시속 {shown}", start - 3
         spans.append((shown[:60], start, end))
@@ -312,8 +320,11 @@ def _numbers(text: str) -> tuple[_Span, ...]:
     )
 
 
+_AROUND = re.compile(r"대(?:(?:로|에|의|까지|를|가|인|이다|였다)(?=\s|[.,]|$)|(?![가-힣]))")
 _ABOUT = re.compile(r"여\s?(명|곳|개|건|대|종|회|년|시간|일|개월|개국|km|톤|원|배)")
 _DAY_OF = re.compile(r"(?:(\d{4})년\s?)?(?<!\d)(\d{1,2})월\s?(\d{1,2})일(?!간)")
+_SHIFT = re.compile(r"(?<!\d)\d조\s?\d교대")  # 돈이 아니다
+_LAST_DAY = re.compile(r"(?<![가-힣])지난\s?\d{1,2}일(?!간|\s?동안)")  # 달은 발행일로 안다
 _FIGURES_OF = re.compile(r"\d자릿수")
 
 
@@ -445,6 +456,8 @@ def _without_dates(text: str, dates: Sequence[SourceDate], hay: str) -> str:
     months = {(d.value.year, d.value.month) for d in dates}
     found = [(m[1], int(m[2]), int(m[3])) for m in _DAY_OF.finditer(hay)]
     full = {(m, d) for _, m, d in known} | {(m, d) for _, m, d in found}
+    last = {int(n) for n in re.findall(r"지난\s?(\d{1,2})일", hay)}
+    full |= {(m, n) for _, m, d in known for n in last if n <= d}  # "지난 9일" 은 그 달이다
 
     def whole(m: re.Match[str]) -> str:
         month, day = int(m[2]), int(m[3])
@@ -473,11 +486,19 @@ def _without_dates(text: str, dates: Sequence[SourceDate], hay: str) -> str:
 _SOME = re.compile(r"(?<![가-힣])한\s(?=대학|대기업|대도시|개발|건설|건물|주택|주민)")
 
 
+_A_YEAR = re.compile(r"(?<![가-힣])한 해(?!\s?(?:동안|만|사이|전|뒤|앞|넘|걸))")  # "연간"
+_OVER_HALF = re.compile(r"절반 이상|절반이 넘|절반을 넘")  # 자료의 58%
+
+
 def unknown_numbers(
     text: str, allowed: Sequence[str], dates: Sequence[SourceDate] = ()
 ) -> list[str]:
     """글에 있으나 허용 글에 없는 수. `dates` 는 자료의 발행일(날이나 달까지 아는 것)."""
     pool = tuple(canonical(a) for a in allowed if a)
+    if any(a.startswith(("연간", "매년", "해마다")) for a in pool):
+        text = _A_YEAR.sub("", text)
+    if any(m.unit == "pct" and 50 <= m.value < 67 for a in pool for m in _measures(a)):
+        text = _OVER_HALF.sub("", text)
     text = _without_dates(canonical(_SOME.sub("어느 ", text)), dates, "\n".join(pool))
     out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool)]
     out += [

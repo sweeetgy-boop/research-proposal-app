@@ -21,6 +21,7 @@ rewrite("final_report.yaml", /^enabled: *\S+/m, "enabled: true");
 rewrite("periodicals.yaml", /^enabled: *\S+/m, "enabled: true");
 rewrite("periodicals.yaml", /^(monthly:\n {2}enabled:) *\S+/m, "$1 true");
 rewrite("periodicals.yaml", /^(compare:\n {2}enabled:) *\S+/m, "$1 true");
+rewrite("periodicals.yaml", /^(field_pages:\n {2}enabled:) *\S+/m, "$1 true"); // 새 호는 옛 모양 그대로(for_new), 초안을 바꿀 수만 있다
 rewrite("periodicals.yaml", /^( {2}weekly: \{enabled:) *\w+/m, "$1 true"); // 다음 예정 시각만 보인다. 예약을 돌리는 것은 launchd 다
 fs.copyFileSync(path.join(root, "tests/fixtures/hwpx/proposal_form_like.hwpx"), path.join(config, "templates/proposal_korail.hwpx"));
 

@@ -149,7 +149,7 @@ const shapes: Record<Diagram["kind"], () => object> = {
 };
 const flowStep = () => ({ label: "", note: "", measure: emptyMeasure() });
 const principleRow = () => ({ name: "", note: "", state: "", arrows: "none" as const, shape: "straight" as const, tone: "neutral" as const });
-const bar = () => ({ label: "", note: "", measure: emptyMeasure(), strong: false });
+const bar = () => ({ label: "", note: "", about: "", measure: emptyMeasure(), strong: false });
 const blank = (kind: Diagram["kind"], old?: Diagram | null): Diagram =>
   ({ kind, title: old?.title ?? "", caption: old?.caption ?? "", condition: old?.condition ?? "", sources: old?.sources ?? [], ...shapes[kind]() }) as Diagram;
 
@@ -195,6 +195,7 @@ function Shape({ value: d, onChange }: { value: Diagram; onChange: Set<Diagram> 
             <>
               <Text label={`${name} 이름`} value={b.label} onChange={(label) => set({ ...b, label })} />
               <Text label={`${name} 설명`} value={b.note} onChange={(note) => set({ ...b, note })} />
+              <Text label={`${name} 앞말(“약”)`} value={b.about ?? ""} onChange={(about) => set({ ...b, about })} />
               <Value label={name} value={b.measure} onChange={(measure) => set({ ...b, measure })} />
               <label className="flex min-h-8 items-center gap-2 text-sm">
                 <Checkbox checked={b.strong} disabled={off} onChange={(e) => set({ ...b, strong: e.target.checked })} />
