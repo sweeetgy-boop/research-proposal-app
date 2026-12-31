@@ -24,7 +24,7 @@ fields:                     # 분야 — 분야별 소식의 차례. keywords �
 # 분야마다 한 쪽씩(주간 10쪽·월간 13쪽, ADR 0149). 켜면(enabled) 담당자가 초안을 이 모양으로 바꿀 수
 # 있다. 저절로 바뀌는 호는 없다. for_new 는 새로 만드는 호의 모양 — 분야 쪽을 AI 가 쓰게 되면 켠다. 위 fields 의 id 를 적는다. 여기 적은 차례가 쪽의 차례
 field_pages:
-  enabled: false
+  enabled: true
   for_new: false
   fields: [policy, vehicle, track, signal, safety, operation]
   tags: [ai_data]

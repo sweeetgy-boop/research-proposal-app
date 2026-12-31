@@ -146,6 +146,32 @@ async def test_drafts_are_for_staff_only(app):
         assert ok(await colleague.get(url))["editable"] is True
 
 
+async def test_a_draft_turns_to_field_pages_and_back(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        url = f"{BASE}/{one['id']}"
+        assert one["layout"] == "" and one["can_convert"]
+
+        async def put(what: str, now: dict, status: int = 200, **body) -> dict:
+            sent = {"base_version": now["version"]} | body
+            return ok(await c.put(f"{url}/{what}", headers=h, json=sent), status)
+
+        new = await put("layout", one, layout="fields6")
+        fields = [p["field"] for p in new["content"]["field_pages"]]
+        assert fields == ["policy", "vehicle", "track", "signal", "safety", "operation"]
+        assert (await c.get(f"{url}/pdf", headers=h)).status_code == 200
+        r = await c.post(f"{url}/ai/write", headers=h, json={"replace": True})
+        assert r.status_code == 422  # 분야 쪽은 아직 AI 가 쓰지 않는다
+        await put("layout", one, 409, layout="")  # 앞 화면의 버전
+        item = new["picks"][0]
+        moved = await put(f"items/{item}/field", new, field="signal", tags=["ai_data"])
+        assert next(i for i in moved["items"] if i["id"] == item)["field"] == "signal"
+        await put(f"items/{item}/field", moved, 422, field="ai_data")
+        back = await put("layout", moved, layout="")
+        assert back["content"] == one["content"] and back["layout"] == ""
+
+
 def writes(app) -> list[tuple[str, str]]:
     paths = app.openapi()["paths"]
     return [
