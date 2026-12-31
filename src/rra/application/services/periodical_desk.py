@@ -490,7 +490,7 @@ class PeriodicalDesk:
         return self._save(issue, owner, cover=cover)
 
     def _ground(self, issue: Issue, read: Mapping[str, str] | None = None) -> texts.Ground:
-        return texts.ground(flow.picked(issue), self.settings, read)
+        return texts.ground(flow.picked(issue), self.settings, read, issue.content)
 
     def edit(self, owner: str, issue_id: str, *, base_version: int, content: Content) -> Issue:
         issue = self._for_person(issue_id, base_version)
@@ -500,7 +500,8 @@ class PeriodicalDesk:
             raise texts.TextRejected([Problem(code="field", slot=s, text=t) for s, t in found])
         now = issue.content and fields.arranged(issue.content, issue, self.settings)
         content = fields.arranged(content, issue, self.settings)
-        done = texts.edited(now, content, self._ground(issue), self.settings)
+        base = self._ground(issue.model_copy(update={"content": content}))
+        done = texts.edited(now, content, base, self.settings)
         if isinstance(done, MonthlyContent):
             items = {i.id: i for i in issue.items}
             known = month.event_days(issue.content)

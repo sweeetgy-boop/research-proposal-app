@@ -215,7 +215,7 @@ def fix_problems(
 ) -> list[Problem]:
     """확정할 수 없는 까닭 모두. 비면 확정할 수 있다."""
     out = text_problems(issue)
-    base = texts.ground(picked(issue), cfg)
+    base = texts.ground(picked(issue), cfg, content=issue.content)
     skip = {(p.code, p.slot) for p in out} | {
         ("unknown_source", p.slot) for p in out if p.code == "dropped_source"
     }
@@ -367,7 +367,7 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     if content is not None:
         out += thin(content, cfg) + field_text.advice(issue, cfg)
     names = layout.slots(content) if content is not None else {}
-    base = texts.ground(picked(issue), cfg)
+    base = texts.ground(picked(issue), cfg, content=issue.content)
     out += [
         f"{names.get(slot) or _COVER.get(slot, '글')}: 자료에서 찾지 못한 말입니다(‘{word}’)."
         " 맞는지 확인해 주십시오."

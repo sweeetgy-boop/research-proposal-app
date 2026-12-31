@@ -226,7 +226,7 @@ def source_line(item: NewsItem) -> str:
     return ", ".join(p for p in parts if p)
 
 
-def _pages(content: Content) -> dict[str, int]:
+def _pages(content: Content, items: Mapping[str, NewsItem]) -> dict[str, int]:
     """'한눈에' 의 소식이 이어지는 쪽 — 핵심 기사가 먼저, 다음이 분야별 소식."""
     lead: set[str] = set()
     news: dict[str, int] = {}  # 소식 → 쪽
@@ -245,7 +245,8 @@ def _pages(content: Content) -> dict[str, int]:
         if own & lead:
             out[h.id] = LEAD_PAGE[content.kind]
         elif found := [page for i, page in news.items() if i in own]:
-            out[h.id] = found[0]
+            home = [at[items[i].field] for i in own if i in items and items[i].field in at]
+            out[h.id] = next((p for p in home if p in found), found[0])
     return out
 
 
@@ -454,7 +455,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         numbers=numbers,
         lane_labels={x.id: x.label for x in cfg.lanes},
         field_labels={x.id: x.label for x in cfg.fields},
-        pages=_pages(content),
+        pages=_pages(content, items),
         layout=issue.layout,
         fields=field_heads(issue, content, cfg) if by_field else [],
         see={"deep" if monthly else "lead": LEAD_PAGE[issue.kind]} if by_field else {},
