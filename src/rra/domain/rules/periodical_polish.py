@@ -107,6 +107,17 @@ def openings(content: MonthlyContent) -> MonthlyContent:
                 }
             ),
             "news": [r.model_copy(update={"body": _or_same(r.body)}) for r in content.news],
+            "field_pages": [
+                p.model_copy(
+                    update={
+                        "body": _or_same(p.body),
+                        "others": [
+                            r.model_copy(update={"body": _or_same(r.body)}) for r in p.others
+                        ],
+                    }
+                )
+                for p in content.field_pages
+            ],
             "insights": _or_same(content.insights),
             "proposals": [
                 p.model_copy(update={"basis": _or_same(p.basis)}) for p in content.proposals
@@ -127,6 +138,13 @@ def standing(content: MonthlyContent, kept: Stored) -> tuple[MonthlyContent, int
     ]
     news = [r.model_copy(update={"body": filled(r.body, r.title)}) for r in content.news]
     whole = [r for r in news if r.body and r.title.text]
+    pages, bare_rows = [], 0
+    for p in content.field_pages:
+        others = [r.model_copy(update={"body": filled(r.body, r.title)}) for r in p.others]
+        stand = [r for r in others if r.body and r.title.text]
+        bare_rows += len(others) - len(stand)
+        body = filled(p.body, p.title) if p.title.text else []
+        pages.append(p.model_copy(update={"body": body, "others": stand}))
     deep = content.deep
     notes = [n.model_copy(update={"body": opened(n.body)}) for n in deep.notes]
     left = [n for n in notes if n.body and n.title.text]
@@ -140,7 +158,9 @@ def standing(content: MonthlyContent, kept: Stored) -> tuple[MonthlyContent, int
         update={
             "highlights": highlights,
             "news": whole,
+            "field_pages": pages,
             "deep": deep.model_copy(update={"notes": left, "dark": dark}),
         }
     )
-    return openings(done), len(news) - len(whole) + len(notes) - len(left) + bare
+    gone = len(news) - len(whole) + bare_rows + len(notes) - len(left) + bare
+    return openings(done), gone

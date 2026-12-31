@@ -50,7 +50,6 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_flow as flow
-from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_schedule as rules
 
 logger = logging.getLogger("rra.periodical")
@@ -355,7 +354,7 @@ class ScheduledDrafts:
         if found.result != "cost_cap":
             return ""
         try:
-            return parts.unwritten(self.desk.get(found.issue).content)
+            return flow.unwritten(self.desk.get(found.issue), self.desk.settings)
         except Exception as e:  # noqa: BLE001 — 호를 읽지 못해도 알림은 보낸다
             logger.warning("periodical.schedule.unread kind=%s", type(e).__name__)
             return ""

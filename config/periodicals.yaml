@@ -31,6 +31,9 @@ field_pages:
   fields: [policy, vehicle, track, signal, safety, operation]
   tags: [ai_data]
   others: 4     # 그 밖의 소식은 한 분야에 이만큼까지
+  # research: true  # 새 호를 연구 칸·시사점이 있는 모양으로 시작하고 AI 가 분야 쪽을 쓴다(ADR 0150·0152)
+  picks: 3      # 기본 선택에서 분야마다 먼저 채우는 건수
+  sources: 36   # 월간 한 호의 소식 출처(분야 쪽을 AI 가 쓸 때)
 
 # 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
 home_names:

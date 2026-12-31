@@ -60,7 +60,7 @@
 - 분야와 차례는 설정 `fields` — 정책·차량·궤도·토목·전기·신호·안전·운영. AI·데이터는 꼬리표(`tags`)다.
 - 한 쪽의 칸(`content.field_pages[]`): `summary`·`figure`·`figure_note`·`title`·`body`·`diagram`·`others`(4건까지)·`elsewhere`·`meaning`. 빈 칸은 찍지 않고, 소식이 없으면 "확인된 자료 없음"과 찾아본 자료원을 찍는다. `past`·`ahead` 는 자리만 있고 보내면 거절한다.
 - 자리 이름은 `fields.<분야>.<칸>`(`others` 는 `.<번호>` 까지). 모든 칸이 다른 글과 같은 길로 출처·수·조건을 대조받고, 분야마다의 `meaning` 은 담당자가 확인해야 확정된다. "n쪽에서 다뤘다"의 쪽 번호도 견준다.
-- `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). 분야 쪽인 호에서 `POST /{id}/ai/write` 는 422 다.
+- `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). `fields6` 인 호에서 `POST /{id}/ai/write` 는 422 다. `research6` 인 호는 AI 가 분야마다 한 쪽씩 쓴다(ADR 0152): 월간의 묶음 이름은 "<분야> 분야" 이고, 호 하나의 글쓰기 비용과 한 일의 시간이 `schedule.max_cost_usd`·`limit_minutes` 를 넘으면 멈춘다(422 `cost_cap`).
 - 저장 판 번호는 4. 앞 버전의 앱은 새로 저장한 호를 읽기만 하고, `research6` 인 호는 열지 못한다.
 
 ### 연구 칸과 쪽 아래 출처 (`research6`, `field_pages.research`, ADR 0150)

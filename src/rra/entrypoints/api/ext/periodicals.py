@@ -66,7 +66,6 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
-from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
@@ -313,7 +312,7 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
         },
         "content": issue.content.model_dump(mode="json") if issue.content else None,
         "slots": slots,
-        "to_write": month_parts.to_write(issue.content, issue.plan),
+        "to_write": flow.to_write(issue, desk.settings),
         "lowered": [
             {
                 "id": x.id,

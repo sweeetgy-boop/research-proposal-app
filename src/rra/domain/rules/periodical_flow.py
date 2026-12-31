@@ -145,6 +145,23 @@ def basis(issue: Issue) -> list[NewsItem]:
     return [*picked(issue), *issue.studies]
 
 
+def _written_by_ai(issue: Issue, cfg: PeriodicalSettings) -> set[str] | None:
+    """AI 가 쪽을 쓰는 분야 가운데 고른 소식이 있는 것. 그런 모양이 아니면 None."""
+    if not fields.by_ai(issue):
+        return None
+    ids = {f.id for f in fields.written_fields(cfg, issue)}
+    return {i.field for i in picked(issue) if i.field in ids}
+
+
+def to_write(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
+    """월간에서 이어 쓸 묶음."""
+    return month_parts.to_write(issue.content, issue.plan, _written_by_ai(issue, cfg))
+
+
+def unwritten(issue: Issue, cfg: PeriodicalSettings) -> str:
+    return month_parts.unwritten(issue.content, _written_by_ai(issue, cfg))
+
+
 def next_number(taken: Mapping[int, str], issue_id: str) -> int:
     """이 호의 호수 — 이미 잡은 번호가 있으면 그것, 없으면 가장 큰 번호의 다음."""
     own = [n for n, owner in taken.items() if owner == issue_id]
@@ -153,7 +170,8 @@ def next_number(taken: Mapping[int, str], issue_id: str) -> int:
 
 def default_picks(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """사람이 고르기 전의 기본 선택."""
-    return choice.default_picks(issue.items, cfg)
+    ids = [f.id for f in fields.written_fields(cfg, issue)]
+    return choice.default_picks(issue.items, cfg, ids, cfg.field_pages.picks)
 
 
 # ── 확정할 수 있는가 ─────────────────────────────────────
@@ -382,7 +400,7 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     refilled = month.refilled(issue) if issue.kind == "monthly" else ""
     out = [refilled] if refilled else []
     content = issue.content
-    if gone := month_parts.unwritten(content):
+    if gone := unwritten(issue, cfg):
         out.append(gone)
     out += [f"그 주의 핵심 소식 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:

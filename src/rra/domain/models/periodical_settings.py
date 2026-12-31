@@ -106,6 +106,14 @@ class FieldPagesSettings(_Config):
     # 연구 칸·쪽 아래 출처·시사점이 있는 모양으로 바꿀 수 있다 (ADR 0150)
     research: bool = False
     feet_named: int = Field(default=12, ge=0, le=60)  # 쪽 아래 출처가 이보다 많으면 매체와 날짜만
+    # 아래는 연구 칸이 있는 모양(research)을 AI 가 쓸 때
+    picks: int = Field(default=3, ge=1, le=10)  # 기본 선택에서 분야마다 먼저 채우는 건수
+    sources: int = Field(default=36, ge=6, le=100)  # 월간 한 호의 소식 출처(monthly.sources 대신)
+    summary_chars: int = Field(default=34, ge=10, le=120)  # 한 문장 요약
+    title_chars: int = Field(default=26, ge=10, le=80)  # 대표 소식의 제목
+    body_chars: int = Field(default=170, ge=40, le=600)  # 대표 소식의 글 — 다섯에서 일곱 줄
+    note_chars: int = Field(default=50, ge=10, le=200)  # 큰 숫자의 설명
+    other_chars: int = Field(default=60, ge=20, le=300)  # 그 밖의 소식 하나의 글
 
 
 class SourceSpec(_Config):

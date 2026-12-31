@@ -46,9 +46,21 @@ def by_field(layout: str) -> bool:
 
 
 def new_layout(cfg: PeriodicalSettings) -> IssueLayout:
-    """지금 새로 만드는 호의 모양."""
+    """지금 새로 만드는 호의 모양 — 연구 칸이 있는 모양을 켜면 처음부터 그 모양이다."""
     own = cfg.field_pages
+    if own.enabled and own.research:
+        return STUDIED
     return BY_FIELD if own.enabled and own.for_new else ""
+
+
+def by_ai(issue: Issue) -> bool:
+    """분야 쪽을 AI 가 쓰는 모양인가 — 연구 칸이 있는 모양만."""
+    return issue.layout == STUDIED
+
+
+def written_fields(cfg: PeriodicalSettings, issue: Issue) -> tuple[FieldSpec, ...]:
+    """AI 가 쪽을 쓰는 분야. 그런 모양이 아니면 비어 있다."""
+    return tuple(specs(cfg, issue)) if by_ai(issue) else ()
 
 
 def specs(cfg: PeriodicalSettings, issue: Issue) -> Sequence[FieldSpec]:

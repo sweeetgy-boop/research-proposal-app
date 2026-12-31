@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from rra.domain.models.periodical_content import (
     Content,
+    FieldPage,
     LeadArticle,
     MonthlyContent,
     Sentence,
@@ -125,6 +126,21 @@ def _pieces(content: Content) -> Iterator[Piece]:
         yield from _month_pieces(content)
     for r in content.news:
         yield _together("분야별 소식", [r.title, *r.body])
+    for p in content.field_pages:
+        yield from _page_pieces(p)
+
+
+def _page_pieces(p: FieldPage) -> Iterator[Piece]:
+    name = p.label or p.field
+    yield _together(name, [p.title, *p.body])
+    if p.summary.text:
+        yield _together(f"{name} 한 문장 요약", [p.summary])
+    if p.figure.measure.value:
+        note = " ".join(s.text for s in p.figure_note)
+        yield f"{name} 큰 숫자", note, [p.figure.measure], {p.figure.item}
+    if p.diagram:
+        yield _drawn(p.diagram)
+    yield from (_together(f"{name} 그 밖의 소식", [r.title, *r.body]) for r in p.others)
 
 
 def _lead_pieces(lead: LeadArticle) -> Iterator[Piece]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from rra.domain.models.periodical import NewsItem
@@ -44,9 +44,11 @@ def _hits(title: str, text: str, words: Sequence[str]) -> int:
     return found
 
 
-def guess_field(title: str, text: str, cfg: PeriodicalSettings) -> str:
-    """요약하지 않은 자료의 분야 — 검색어가 가장 많이 나온 분야. 없으면 빈 글."""
-    best = max(cfg.fields, key=lambda f: _hits(title, text, f.keywords), default=None)
+def guess_field(title: str, text: str, cfg: PeriodicalSettings, among: Collection[str] = ()) -> str:
+    """요약하지 않은 자료의 분야 — 검색어가 가장 많이 나온 분야. 없으면 빈 글. `among` 이 있으면
+    그 분야들 가운데서만."""
+    rows = [f for f in cfg.fields if not among or f.id in among]
+    best = max(rows, key=lambda f: _hits(title, text, f.keywords), default=None)
     return best.id if best and _hits(title, text, best.keywords) else ""
 
 
@@ -95,16 +97,41 @@ def chosen(rows: Sequence[Row], n: int, cfg: PeriodicalSettings, *, capped: bool
     return out
 
 
+def by_field(
+    rows: Sequence[Row],
+    n: int,
+    cfg: PeriodicalSettings,
+    fields: Sequence[str],
+    each: int,
+    *,
+    capped: bool,
+) -> list[int]:
+    """분야마다 `each` 건을 먼저 따로 고르고, `n` 건까지는 나머지에서 고른다 — 자료가 많은 분야가
+    적은 분야를 밀어내지 않게. `fields` 가 비면 `chosen` 그대로."""
+    out: list[int] = []
+    for f in fields:
+        own = [i for i, r in enumerate(rows) if r.field == f]
+        out += [own[i] for i in chosen([rows[i] for i in own], each, cfg, capped=False)]
+    rest = [i for i in range(len(rows)) if i not in out]
+    left = chosen([rows[i] for i in rest], n - len(out), cfg, capped=capped)
+    return [*out, *(rest[i] for i in left)]
+
+
 def to_summarize(
-    found: Sequence[Chosen], fresh: Sequence[int], cfg: PeriodicalSettings, most: int = 0
+    found: Sequence[Chosen],
+    fresh: Sequence[int],
+    cfg: PeriodicalSettings,
+    most: int = 0,
+    fields: Sequence[str] = (),
 ) -> list[int]:
     """`fresh` 가운데 요약할 것 `most` 건(0 이면 find.summarize) — 나머지는 제목과 링크만
-    보이고, 고르면 글을 쓸 때 요약한다."""
+    보이고, 고르면 글을 쓸 때 요약한다. `fields` 가 있으면 절반쯤을 분야마다 고르게 채운다."""
     rows = [
         Row(
             lane=c.item.lane,
             source=c.item.source,
-            field=c.item.field or guess_field(c.item.title, c.item.text, cfg),
+            field=(c.item.field if not fields or c.item.field in fields else "")
+            or guess_field(c.item.title, c.item.text, cfg, fields),
             title=c.item.title,
             text=c.item.text,
             full=bool(c.item.text.strip()),
@@ -113,14 +140,37 @@ def to_summarize(
         if c.item.text.strip()
     ]
     have = [i for i in fresh if found[i].item.text.strip()]
-    return sorted(have[i] for i in chosen(rows, most or cfg.find.summarize, cfg, capped=False))
+    n = most or cfg.find.summarize
+    each = max(1, n // (2 * len(fields))) if fields else 0
+    return sorted(have[i] for i in by_field(rows, n, cfg, fields, each, capped=False))
 
 
-def default_picks(items: Sequence[NewsItem], cfg: PeriodicalSettings) -> list[str]:
-    """사람이 고르기 전의 기본 선택 — 요약이 있는 소식에서."""
+def default_picks(
+    items: Sequence[NewsItem], cfg: PeriodicalSettings, fields: Sequence[str] = (), each: int = 0
+) -> list[str]:
+    """사람이 고르기 전의 기본 선택 — 요약이 있는 소식에서. `fields` 가 있으면 분야마다 `each` 건을
+    먼저 채운다."""
     have = [i for i in items if i.summary]
     rows = [Row(i.lane, i.source, i.field, i.title, i.summary, bool(i.facts)) for i in have]
-    return [have[i].id for i in chosen(rows, cfg.find.default_picks, cfg, capped=True)]
+    got = by_field(rows, cfg.find.default_picks, cfg, fields, each, capped=True)
+    return [have[i].id for i in got]
+
+
+def into_fields(
+    items: Sequence[NewsItem], cfg: PeriodicalSettings, fields: Collection[str]
+) -> list[NewsItem]:
+    """쪽이 없는 분야(AI·데이터)로 온 소식을 쪽이 있는 분야로 — 앞의 분야는 꼬리표로 남는다.
+    검색어로 짐작할 수 없으면 비워 담당자가 정하게 한다."""
+    out = []
+    for i in items:
+        if i.field and i.field not in fields:
+            tags = [i.field] if i.field in cfg.field_pages.tags else []
+            field = guess_field(i.title, i.summary, cfg, fields)
+            i = i.model_copy(
+                update={"field": field, "tags": list(dict.fromkeys([*i.tags, *tags]))[:5]}
+            )
+        out.append(i)
+    return out
 
 
 def spread(

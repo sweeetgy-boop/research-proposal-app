@@ -594,6 +594,8 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
                   "rra.domain.rules.periodical_month_fit",
                   "rra.domain.rules.periodical_lowered",
+                  "rra.domain.rules.periodical_field_fit",
+                  "rra.domain.rules.periodical_field_write",
                   "rra.domain.rules.periodical_month_parts",
                   "rra.domain.rules.periodical_polish",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
@@ -735,7 +737,8 @@ allow_indirect_imports = true
 name = "periodical writer only writes — no store, search or picture"
 type = "forbidden"
 source_modules = ["rra.application.usecases.write_periodical",
-                  "rra.application.usecases.write_monthly", "rra.application.ports.llm_cost"]
+                  "rra.application.usecases.write_monthly",
+                  "rra.application.usecases.write_fields", "rra.application.ports.llm_cost"]
 forbidden_modules = ["rra.application.services", "rra.application.ports.periodical_store",
                      "rra.application.ports.periodical_cover", "rra.application.ports.figures",
                      "rra.application.ports.repository", "rra.application.ports.run_store",

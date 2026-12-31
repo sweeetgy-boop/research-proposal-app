@@ -9,7 +9,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from rra.domain.models.periodical import FoundItem, NewsItem
-from rra.domain.models.periodical_settings import ConditionSpec, Palette, PeriodicalSettings
+from rra.domain.models.periodical_settings import (
+    ConditionSpec,
+    FieldSpec,
+    Palette,
+    PeriodicalSettings,
+)
 from rra.domain.rules.periodical_numbers import same_measure
 from rra.domain.rules.periodical_spans import compare_order, periods_of
 from rra.domain.rules.periodical_values import in_home_names, plain, showable
@@ -106,8 +111,8 @@ def frames(cfg: PeriodicalSettings) -> str:
     )
 
 
-def field_list(cfg: PeriodicalSettings) -> str:
-    return " / ".join(f"{f.id}={f.label}" for f in cfg.fields)
+def field_list(fields: Sequence[FieldSpec]) -> str:
+    return " / ".join(f"{f.id}={f.label}" for f in fields)
 
 
 def condition_list(cfg: PeriodicalSettings) -> str:

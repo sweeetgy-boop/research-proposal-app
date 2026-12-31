@@ -17,6 +17,7 @@ from rra.domain.models.periodical_content import (
     Sentence,
     WeeklyContent,
 )
+from rra.domain.rules import periodical_field_fit as field_fit
 from rra.domain.rules.periodical_flow import picked
 from rra.domain.rules.periodical_relations import says_figure, tells
 from rra.domain.rules.periodical_text import cited_items
@@ -124,8 +125,11 @@ def lighter(
     `periodical_month_fit` 가 한다."""
     if not isinstance(content, WeeklyContent):
         return None
+    overflows = list(overflows)
     slots = {o.slot for o in overflows}
     update: dict[str, object] = {}
+    if by_field := field_fit.lighter(content, overflows):
+        update["field_pages"] = by_field
     if content.news and any(
         s.startswith("news.") or s in ("sources", "notes", "page.4") for s in slots
     ):

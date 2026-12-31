@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from rra.domain.models.periodical_content import Lowered, MonthlyContent, NoteBlock, Sentence
+from rra.domain.rules import periodical_field_fit as field_fit
+from rra.domain.rules.periodical_fields import slot as field_slot
 from rra.domain.rules.periodical_month_fit import same
 from rra.domain.rules.periodical_month_parts import FLOW, GLANCE, HALVES, IDEAS, NEWS, STAGES
 
@@ -48,6 +50,9 @@ def pieces(before: MonthlyContent, after: MonthlyContent) -> list[Lowered]:
     add("deep.diagrams", "diagram", _missing(before.deep.diagrams, after.deep.diagrams))
     _rows(before.deep.notes, after.deep.notes, lambda a, b: a.id == b.id, "deep.notes", add, body)
     _rows(before.news, after.news, same, "news", add, body)
+    for a, b in zip(before.field_pages, after.field_pages, strict=True):
+        body(field_slot(b, "main"), a.body, b.body)
+        _rows(a.others, b.others, field_fit.same, field_slot(b, "others"), add, body)
     body("insights", before.insights, after.insights)
     left = {p.id: p for p in after.proposals}
     gone = [(n, p) for n, p in enumerate(before.proposals) if p.id not in left]
@@ -62,12 +67,18 @@ _PART = {"highlights": GLANCE, "flow": FLOW, "deep": STAGES, "news": NEWS}
 
 
 def carried(
-    old: Sequence[Lowered], new: Sequence[Lowered], stayed: Collection[str]
+    old: Sequence[Lowered],
+    new: Sequence[Lowered],
+    stayed: Collection[str],
+    pages: Mapping[str, str] = {},
 ) -> list[Lowered]:
-    """다시 쓰지 않은 묶음(`stayed`)에서 전에 내린 글과, 이번에 내린 글."""
+    """다시 쓰지 않은 묶음(`stayed`)에서 전에 내린 글과, 이번에 내린 글. `pages` 는 분야 → 그 쪽의
+    묶음 이름."""
 
     def stays(x: Lowered) -> bool:
-        head = x.slot.partition(".")[0]
+        head, _, rest = x.slot.partition(".")
+        if head == "fields":
+            return pages.get(rest.partition(".")[0], "") in stayed
         return _PART.get(head, IDEAS) in stayed or HALVES.get(head) in stayed
 
     kept = [x for x in old if stays(x)]
@@ -86,7 +97,7 @@ def _rows(
     for n, a in enumerate(before):
         b = next((x for x in after if alike(a, x)), None)
         if b is None:
-            add(slot, ROWS[slot], [(n, a)])
+            add(slot, ROWS.get(slot, "row"), [(n, a)])
         else:
             body(f"{slot}.{b.id}", a.body, b.body)
 
@@ -131,7 +142,22 @@ def put_back(content: MonthlyContent, piece: Lowered) -> MonthlyContent | None:
     deep, flow, slot = content.deep, content.flow, piece.slot
     head, _, key = slot.rpartition(".")
     update: dict[str, Any] = {}
-    if piece.row:
+    if slot.startswith("fields."):
+        field, _, part = slot.removeprefix("fields.").partition(".")
+        page = next((p for p in content.field_pages if p.field == field), None)
+        if page is None:
+            return None
+        if piece.row:
+            done = page.model_copy(update={"others": fresh(page.others, piece.row, "r")})
+        elif part == "main":
+            done = page.model_copy(update={"body": into(page.body, piece.sentence)})
+        else:
+            rows = swapped(page.others, key, "body", piece.sentence)
+            if rows is None:
+                return None
+            done = page.model_copy(update={"others": rows})
+        update["field_pages"] = [done if p is page else p for p in content.field_pages]
+    elif piece.row:
         update["news"] = fresh(content.news, piece.row, "r")
     elif piece.proposal:
         update["proposals"] = fresh(content.proposals, piece.proposal, "p")

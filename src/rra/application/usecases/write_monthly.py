@@ -174,9 +174,20 @@ class WriteMonthly(WritePeriodical):
         elif deep := front | await part(parts.FIGURES, self._figures):
             done["deep"] = DeepArticle(about=m.topic.title, **deep)
         done |= await part(parts.FLOW, self._flow)
-        done |= await part(parts.NEWS, self._news)
-        done |= await part(parts.IDEAS, self._ideas)
-        if not done:
+        if request.fields:
+            wanted = {parts.field_part(f.label) for f in request.fields} & set(request.parts)
+            if wanted or not request.parts:
+                made = MonthlyContent(**done)
+                # 이어 쓸 때 심층 글이 그대로면 거기 쓴 소식도 되풀이하지 않는다
+                if "deep" not in done and request.have is not None:
+                    made = made.model_copy(update={"deep": request.have.deep})
+                own = m.request
+                pages = await self._fields.pages(own, m.base, made, spending, wanted)
+                done["field_pages"] = pages
+        else:
+            done |= await part(parts.NEWS, self._news)
+            done |= await part(parts.IDEAS, self._ideas)
+        if not any(done.values()) and failed:
             raise next(iter(failed.values()))
         for why in dict.fromkeys(map(str, failed.values())):
             names = ", ".join(n for n in parts.PARTS if n in failed and str(failed[n]) == why)
@@ -194,7 +205,7 @@ class WriteMonthly(WritePeriodical):
         glance, has_topic = parts.glance(plan, self._cfg.monthly.highlights)
         if not has_topic:
             request.tell(TOPIC_LEFT_OUT)
-        own = self._cfg.monthly
+        own, by_field = self._cfg.monthly, self._cfg.field_pages
         front = [i for s in glance for i in s.items]
         front += sorted(texts.cited_items(request.have) & set(items))  # 이미 쓴 글의 출처도 남긴다
         kept = parts.within_sources(
@@ -202,8 +213,8 @@ class WriteMonthly(WritePeriodical):
             request.period,
             front,
             topic.items,
-            own.news_per_field,
-            own.sources,
+            by_field.picks if request.fields else own.news_per_field,
+            by_field.sources if request.fields else own.sources,
             own.week_lines_least,
         )
         if len(kept) < len(request.items):

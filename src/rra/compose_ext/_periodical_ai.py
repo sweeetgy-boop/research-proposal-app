@@ -23,6 +23,7 @@ def writer(parts, cfg):
             lead_prompt=named("periodical_lead"),
             topics_prompt=named("periodical_topics"),
             plan_prompt=named("periodical_plan"),
+            field_prompt=named("periodical_field"),
         ),
         MonthlyPrompts(
             rules=named("periodical_month"),
