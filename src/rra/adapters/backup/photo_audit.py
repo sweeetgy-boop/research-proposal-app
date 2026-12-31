@@ -1,5 +1,6 @@
 """PhotoAuditPort 구현 (ADR 0144) — 원본 사진 폴더와 백업 창고를 읽기 전용으로 연다. 링크는
-따라가지 않는다. 한 번에 사진 한 장, chunk 바이트씩 읽는다."""
+따라가지 않는다. 한 번에 사진 한 장, chunk 바이트씩 읽는다. backups 가 None 이면
+백업 폴더를 열지 않고 원본만 본다(ADR 0154)."""
 
 from __future__ import annotations
 
@@ -24,9 +25,9 @@ _MAX_RECORD = 64 << 10
 
 
 class PhotoAuditReader:
-    def __init__(self, photos: Path, backups: Path, *, chunk: int) -> None:
-        self.photos, self.backups, self.chunk = Path(photos), Path(backups), chunk
-        self.store = self.backups / PHOTO_STORE
+    def __init__(self, photos: Path, backups: Path | None, *, chunk: int) -> None:
+        self.photos, self.chunk = Path(photos), chunk
+        self.backups = None if backups is None else Path(backups)
 
     async def places(self) -> PhotoPlaces:
         return await asyncio.to_thread(self._places)
@@ -38,7 +39,8 @@ class PhotoAuditReader:
         return await asyncio.to_thread(self._doubtful)
 
     def _places(self) -> PhotoPlaces:
-        live, kept = list(_names(self.photos)), list(_names(self.store))
+        live = list(_names(self.photos))
+        kept = [] if self.backups is None else list(_names(self.backups / PHOTO_STORE))
         rels, broken = self._listed()
         listed = _photos(rels)
         here = {key for rel in (*live, *kept) if (key := photo_key(rel))}  # 기록만 남은 자리도
@@ -48,10 +50,13 @@ class PhotoAuditReader:
             len(_photos(kept)),
             self.photos.is_dir(),
             broken,
+            self.backups is not None,
         )
 
     def _listed(self) -> tuple[list[str], int]:
         rels, broken = [], 0
+        if self.backups is None:
+            return rels, broken
         for path in self.backups.glob(f"*.{PHOTOS_SUFFIX}"):
             try:
                 rels += [str(row["path"]) for row in json.loads(path.read_bytes())["files"]]
@@ -62,6 +67,8 @@ class PhotoAuditReader:
         return rels, broken
 
     def _doubtful(self) -> int:
+        if self.backups is None:
+            return 0
         try:
             found = json.loads((self.backups / DOUBT_FILE).read_bytes())["doubtful"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -69,7 +76,10 @@ class PhotoAuditReader:
         return found if type(found) is int and found > 0 else 0
 
     def _look(self, key: str) -> tuple[Side, Side]:
-        return self._side(self.photos, key), self._side(self.store, key)
+        source = self._side(self.photos, key)
+        if self.backups is None:
+            return source, Side()
+        return source, self._side(self.backups / PHOTO_STORE, key)
 
     def _side(self, root: Path, key: str) -> Side:
         photos = (self._photo(root / f"{key}{ext}") for ext in (".jpg", ".png"))

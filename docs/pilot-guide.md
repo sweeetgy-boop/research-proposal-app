@@ -386,7 +386,7 @@ tools/rollback.sh --wait         # 실제로 되돌린다. 다른 버전이면 t
 - 바꾸기 전에 생성 작업 0건을 확인하고 DB 를 백업한다(앱이 고장 나 `rra db backup` 이 안 되면 DB 만 직접 복사 — `data/backups-predeploy/dbonly-<시각>.sqlite`,
   제안서 폴더·사진은 없고 자동으로 지워지지 않는다). 앱이 고장 나 생성 작업을 확인하지 못하면 멈추니, 생성 중인 사람이 없는지 보고 `--force`. 바꾼 뒤 뜨지 않으면 스스로 원래 버전으로 돌아간다(종료 코드 1). 종료 코드 3 이면
   돌아오지도 못한 것이니 화면에 나온 명령대로 손으로 한다.
-- 되돌린 동안의 야간 백업에는 옛 버전이 모르는 자료 폴더가 빠진다(되돌리기 직전 백업에는 있다).
+- 옛 버전에서 한 배포 직전 백업에는 그 버전이 모르는 자료 폴더가 빠진다(되돌리기 직전 백업에는 있다).
 - 배포와 되돌리기는 동시에 돌지 않는다. "다른 배포나 되돌리기가 돌고 있습니다"가 나오면 끝난 뒤 다시 한다.
 - "공유받은 사람에게 화면에 없는 내용까지 보냅니다" 경고가 나온 버전에는 오래 두지 않는다(ADR 0125 이전).
 - DB·제안서·과제 자료·양식 원본·`.env` 는 되돌리지 않는다. 옛 버전이 모르는 문서는 "잠김"으로 보이고, 다시 앞으로 가면 열린다(ADR 0108).
@@ -431,12 +431,14 @@ curl -s http://127.0.0.1:8000/healthz                      # {"status":"ok", ...
 - **데이터 폴더**: 과제 `runs/<소유자>/_projects/`·작업 문서 `runs/<소유자>/_docs/`(제안서 폴더와 같은 곳, 목록·`rra runs purge` 밖),
   `data/notifications/`(알림함·알림 설정·메일 실패 기록), `data/feedback/reports/`(오류·건의 접수), `data/deadlines/`(기한 알림 보낸 기록),
   `data/shares/`(공유·의견). 모두 700/600.
-- **백업 묶음**(`rra db backup`, 매일 03:30): 사본 옆에 `.runs.tar.gz`(과제·작업 문서 포함)·`.notifications.tar.gz`·`.feedback.tar.gz`·
+- **백업**(ADR 0154): 자동 백업은 하지 않는다. 배포 직전에만 하고 최근 5벌을 둔다(`data/backups-predeploy`). 되살릴 수 있는 것은 그때까지다 —
+  배포와 배포 사이에 생기거나 고친 자료는 백업이 없다. 다시 켜는 순서는 `deploy/README.md` §5.
+- **백업 묶음**(`rra db backup`): 사본 옆에 `.runs.tar.gz`(과제·작업 문서 포함)·`.notifications.tar.gz`·`.feedback.tar.gz`·
   `.deadlines.tar.gz`·`.shares.tar.gz`(ADR 0087·0093·0102·#243). `rra db restore` 가 빈 폴더로 되살린다. `data/auth/` 는 묶음 밖이다(따로 결정).
 - **메일**: `.env` 에 `SMTP_HOST`·`SMTP_PORT`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`·`FEEDBACK_EMAIL_TO`(`RRA_` 접두어 없이, 값은 소유자가 직접).
   없으면 메일만 건너뛰고 앱 안 알림은 그대로 간다. 넣은 뒤 API 재시작 → `rra notify status` → 관리자 화면 [시험 알림 보내기]. 2026-12-21 현재
   여섯 항목이 없어 메일을 실제로 보내 본 적은 없다.
-- **하루 한 번 할 일**: API 가 떠 있는 동안 08:00 뒤 한 번(02:30~03:30 제외) — 지금은 "기한 알림"(14·7·1·0일 전) 하나. 상태 `rra notify status`,
+- **하루 한 번 할 일**: API 가 떠 있는 동안 08:00 뒤 한 번(02:30~03:30 제외) — 지금은 "기한 알림"(14·7·1·0일 전)과 "사진 보관함 정리" 둘. 상태 `rra notify status`,
   손으로 `rra notify run-daily [--job deadlines] [--force]`(오늘 이미 돈 일은 건너뛴다, 같은 날 같은 기한은 `--force` 로도 다시 보내지 않는다).
 - **새 명령**: `rra forms list`(서식 10종·양식 원본 유무), `rra projects migrate [--dry-run] [--revert]`(기존 제안서 → 과제, 건수만 출력 —
   배포 때 `--dry-run` 건수부터), `rra auth staff mark-test-owner --run <제안서 번호>`(이미 지운 시험 계정의 제안서를 사용 실적에서 빼기).

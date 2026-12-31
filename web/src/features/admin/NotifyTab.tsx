@@ -180,7 +180,7 @@ function PhotoCheck({ text }: { text: string }) {
       <h2 id="admin-photos-title" className="text-base font-semibold">
         사진 점검
       </h2>
-      <p className="mt-1 text-sm text-muted-foreground">일주일에 한 번 원본과 백업의 사진을 처음 저장한 기록과 견줍니다. 다르면 알리기만 합니다.</p>
+      <p className="mt-1 text-sm text-muted-foreground">일주일에 한 번 저장한 사진을 처음 저장한 기록과 견줍니다. 다르면 알리기만 합니다.</p>
       <p className="mt-3 text-sm">{text}</p>
     </section>
   );

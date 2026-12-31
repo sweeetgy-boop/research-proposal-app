@@ -12,9 +12,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from rra.application.ports import RunNotFound, RunStorePort
 from rra.application.ports.clock import Clock
@@ -37,6 +38,8 @@ from rra.domain.rules.photo_intake import (
     staging_expires_at,
     upload_refusal,
 )
+
+logger = logging.getLogger("rra.photos")
 
 
 class PhotoProblemError(Exception):
@@ -156,7 +159,8 @@ def _known(code: str) -> str:
 
 
 class SweepPhotos:
-    """보관함 72시간 정리 + 제안서가 없어진 사진 폴더 정리 (`rra photos sweep`, 백업 명령 앞).
+    """보관함 72시간 정리 + 제안서가 없어진 사진 폴더 정리 (`rra photos sweep`, 백업 명령 앞,
+    하루 한 번 할 일 `SweepPhotosDaily`).
 
     제안서 폴더는 신중하게 지운다: run 저장소가 비었거나(설정·경로가 다른 곳을 가리킬 때) 그
     소유자의
@@ -183,3 +187,20 @@ class SweepPhotos:
 
     def __call__(self, *, dry_run: bool = False) -> SweepReport:
         return self.store.sweep(self._clock(), alive=self.alive(), dry_run=dry_run)
+
+
+class SweepPhotosDaily:
+    """하루 한 번 할 일로 거는 사진 정리 (ADR 0154) — 자동 백업을 하지 않아도 정리는 이어진다.
+    건수만 로그에 남긴다. 여러 번 돌아도 결과가 같다."""
+
+    def __init__(self, sweep: Callable[[], SweepReport]):
+        self.sweep = sweep
+
+    async def __call__(self, today: date) -> None:
+        report = await asyncio.to_thread(self.sweep)
+        logger.info(
+            "photos.swept staged=%d runs=%d errors=%d",
+            report.staged_removed,
+            report.runs_removed,
+            len(report.errors),
+        )

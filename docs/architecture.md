@@ -645,7 +645,7 @@ precheck 결과에 차단 또는 기준 근접(유사도 ≥ 티어 임계치 ×
 
 - **2026-12-14 부터 예약 적재는 없다(ADR 0073)** — 자료를 넣은 사람이 `rra ingest` 를 손으로 돌린다(기본 소스당 5000). 아래 두 항목의
   ingest plist 는 이전 방식이다.
-- launchd 4종(`deploy/launchd/`): mlx(상시)·api(상시)·backup(03:30, `--keep 7`)·**ingest(02:30, 신규)**. 야간 적재는
+- launchd 4종(`deploy/launchd/`): mlx(상시)·api(상시)·backup(03:30, `--keep 7` — 2026-12-31 부터 등록하지 않음, ADR 0154)·**ingest(02:30, 신규)**. 야간 적재는
   `rra ingest --source openalex,alio,alio_summary,own_projects,own_docs,scienceon,ntis,kipris --skip-unavailable` —
   `composition.build_available_sources` 가 키 없는 자료원(MissingCredential)을 건너뛰고(변수 이름만 stderr), 한 자료원이
   실패해도 `IngestSources` 가 소스별로 격리해 나머지를 계속한다. 백업보다 먼저 돌아 그날 사본에 들어간다.
@@ -801,7 +801,7 @@ Argon 점수(필요성·차별성·실현가능성·기대효과)는 이전 run 
 busy_timeout 5s, 파일 0600)가 운영·백업·보안 면에서 가장 단순하다. 스키마는
 `adapters/persistence/migrations/NNN_*.sql`(user_version + `schema_version` 표), 문서에는 `valid_until`(만료,
 검색·precheck 제외)·`visibility`(public|internal, 외부 LLM 전송 범위) 열. 색인 메타 `embedding_model` 이
-설정과 다르면 기동 경고 → `rra reindex`. 일일 백업 `rra db backup`(VACUUM INTO, 7벌).
+설정과 다르면 기동 경고 → `rra reindex`. 백업 `rra db backup`(VACUUM INTO)은 배포 직전에만, 최근 5벌 — 자동 백업은 꺼 둠(ADR 0154).
 
 **PostgreSQL/Supabase 전환 조건** (하나라도 해당하면 2차 어댑터 `adapters/persistence/pg_repo.py` 를 만든다. 포트는
 그대로, 계약 테스트 `tests/contracts/test_document_repository.py` 를 통과해야 한다):
@@ -1695,7 +1695,7 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   돌리기 전에 "오늘 시작함"을 적는다(`JobStatePort.claim`) — 적지 못하면 돌리지 않는다. 상태
   `data/notifications/jobs.json`(`started|ok|failed`).
   일마다 시간 제한(`job_timeout_minutes`). `rra notify status`·`rra notify run-daily [--job] [--force]`(명령도 오늘
-  이미 돈 일은 건너뛴다). 알림용이다 — 자료 수집에 쓰지 않는다.
+  이미 돈 일은 건너뛴다). 알림용이다 — 자료 수집에 쓰지 않는다. 알림이 아닌 일은 사진 보관함 정리(`photo_sweep`, ADR 0154) 하나다.
 - **메일은 뒤에서** `notify` 는 알림함 저장까지만 하고 돌아온다(메일 `Delivery.status = queued`). 뒤에서 한 번 보내고
   실패하면 기록 후 1회 다시, 보냈는지 알 수 없는 실패(`unknown`)는 다시 보내지 않는다. `NotifyRouter.drain()`(다시
   보내기까지 기다림 — 명령·시험)·`close()`(API 종료 — 잠깐 기다리고 남은 것은 취소 + `cancelled` 기록)·`pending`.

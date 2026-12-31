@@ -1,7 +1,10 @@
-# 빠진 정기 백업 따라잡기 (ADR 0129). 정기 백업은 launchd com.rra.backup 이 하고, 앱은 빠졌을 때만 같은 백업을
-# 한 번 한 뒤 관리자에게 알린다. folder·run_at·keep 은 deploy/launchd/com.rra.backup.plist 와 같아야 한다(시험이 막는다).
-# 끄면(enabled: false) 빠진 날을 살펴보지 않는다 — 정기 백업은 그대로 돈다.
-enabled: true
+# 자동 백업 (ADR 0129·0154). 지금은 하지 않는다 — 남는 백업은 배포 직전 백업(data/backups-predeploy, 5벌)뿐이다.
+# 끄면(enabled: false) 앱이 빠진 백업을 채우지 않고, 백업 알림과 주간 사진 점검의 백업 쪽도 함께 꺼진다.
+# folder 에 이미 있는 옛 백업은 건드리지 않는다.
+# 켜면 launchd com.rra.backup 이 정한 시각에 백업하고, 앱은 빠졌을 때만 같은 백업을 한 번 한 뒤 관리자에게 알린다.
+# launchd 등록은 이 스위치가 바꾸지 않는다 — 다시 켜는 순서는 deploy/README.md 5절.
+# folder·run_at·keep 은 deploy/launchd/com.rra.backup.plist 와 같아야 한다(시험이 막는다).
+enabled: false
 folder: data/backups
 run_at: "03:30"         # 정기 백업 시각(서버의 로컬 시각)
 keep: 7                 # 보관하는 사본 수

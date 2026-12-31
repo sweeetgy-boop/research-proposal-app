@@ -31,7 +31,8 @@ def clock(value: str) -> time:
 
 
 class BackupSettings(BaseModel):
-    """config/backup.yaml — 정기 백업의 약속(저장소의 launchd 설정과 같은 값)과 따라잡기."""
+    """config/backup.yaml — 자동 백업의 스위치, 정기 백업의 약속(저장소의 launchd 설정과 같은 값)과
+    따라잡기. enabled 는 launchd 등록을 바꾸지 않는다(ADR 0154)."""
 
     model_config = ConfigDict(extra="forbid")
 

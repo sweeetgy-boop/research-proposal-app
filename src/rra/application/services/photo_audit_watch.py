@@ -4,6 +4,7 @@
   시간이면 시작하지 않고, 도중에 그렇게 되면 멈췄다 잇는다(`wait_minutes` 까지).
 - 이상해 보인 사진은 `recheck_seconds` 뒤에 자리부터 다시 살핀다 — 읽는 동안 지워지거나 새로
   올라오거나 쓰는 중이던 사진을 상한 것으로 알리지 않는다.
+- 자동 백업을 하지 않으면(`PhotoPlaces.backed_up` 이 False, ADR 0154) 원본과 처음 기록만 견준다.
 - 알림함에 넣지 못한 글은 다음 확인 때 다시 넣는다. 상태는 파일과 메모리 양쪽에 둔다.
 """
 
@@ -100,11 +101,11 @@ class PhotoAuditWatch:
         """(사진 수, 창고의 사진 수, 찾은 것)."""
         waited = [0.0]
         keys, used, places, whole = await self._survey()
-        odd = await self._odd(keys, places.listed, used, waited)
+        odd = await self._odd(keys, places, used, waited)
         if odd or whole:
             await self._sleep(self.cfg.recheck_seconds)
             keys, used, places, whole = await self._survey()
-            odd = await self._odd(odd, places.listed, used, waited)
+            odd = await self._odd(odd, places, used, waited)
         # 창고가 비었으면 다시 찰 때까지 매주 알린다
         stored = self._state.stored if "no_store" in whole else places.stored
         return len(keys), stored, rules.count(odd.values()) | whole
@@ -120,13 +121,14 @@ class PhotoAuditWatch:
             stored=places.stored,
             has_source=places.has_source,
             broken_lists=places.broken_lists,
+            backed_up=places.backed_up,
         )
         return keys, used, places, whole
 
     async def _odd(
         self,
         keys: Iterable[str],
-        listed: Collection[str],
+        places: PhotoPlaces,
         used: Collection[str],
         waited: list[float],
     ) -> dict[str, str]:
@@ -135,7 +137,13 @@ class PhotoAuditWatch:
             if turn % LOOK_AROUND == 0:
                 await self._hold(waited)
             source, backup = await self.photos.look(key)
-            verdict = rules.judge(source, backup, listed=key in listed, used=key in used)
+            verdict = rules.judge(
+                source,
+                backup,
+                listed=key in places.listed,
+                used=key in used,
+                backed_up=places.backed_up,
+            )
             if verdict != "ok":
                 found[key] = verdict
             await self._sleep(self.cfg.pause_ms / 1000)
@@ -152,7 +160,7 @@ class PhotoAuditWatch:
             waited[0] += HOLD_SECONDS
 
     async def _daily(self) -> None:
-        """매일 백업이 적어 둔 "기록과 맞지 않는 사진" — 늘었을 때만 알린다."""
+        """마지막 백업이 적어 둔 "기록과 맞지 않는 사진" — 늘었을 때만 알린다."""
         count = await self.photos.daily_doubtful()
         if count != self._state.told_doubtful:
             news = rules.is_more(count, self._state)

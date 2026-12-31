@@ -14,6 +14,7 @@ class PhotoPlaces(NamedTuple):
     stored: int  # 백업 창고에 있는 사진 수
     has_source: bool  # 원본 사진 폴더가 있다
     broken_lists: int  # 읽히지 않는 목록의 수
+    backed_up: bool = True  # 백업도 본다 — False 면 자동 백업이 꺼져 있어 원본만 본다 (ADR 0154)
 
 
 @runtime_checkable
@@ -28,7 +29,7 @@ class PhotoAuditPort(Protocol):
         ...
 
     async def daily_doubtful(self) -> int:
-        """마지막 정기 백업이 적어 둔, 기록과 맞지 않는 사진 수. 적힌 것이 없으면 0."""
+        """마지막 백업이 적어 둔, 기록과 맞지 않는 사진 수. 적힌 것이 없으면 0."""
         ...
 
 

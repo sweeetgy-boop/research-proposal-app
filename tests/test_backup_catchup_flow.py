@@ -7,22 +7,31 @@ import os
 import plistlib
 import shutil
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from pydantic import SecretStr
 
 from rra.adapters.backup import BackupFiles
 from rra.adapters.notify import FileAdminInbox
+from rra.application.ports.photos import StoredPhoto
 from rra.compose_ext._backup import build_backup_watch
-from rra.composition import build_api, build_db_restore, build_notifier, build_repository
+from rra.composition import (
+    build_api,
+    build_db_maintenance,
+    build_db_restore,
+    build_notifier,
+    build_photo_store,
+    build_repository,
+)
 from rra.domain.models import Chunk, Document
 from rra.domain.rules.backup_schedule import BackupSettings
 from rra.settings import Settings
 from tests.entrypoints.test_projects_api import make_settings
-from tests.fakes import FakeEmbedding
+from tests.fakes import FakeEmbedding, FakeLLM
 
 ROOT = Path(__file__).parents[1]
 
@@ -33,7 +42,7 @@ def test_config_matches_the_scheduled_job():
     with (ROOT / "deploy/launchd/com.rra.backup.plist").open("rb") as f:
         job = plistlib.load(f)
     args, at = job["ProgramArguments"], job["StartCalendarInterval"]
-    assert cfg.enabled and set(at) == {"Hour", "Minute"}
+    assert set(at) == {"Hour", "Minute"}
     assert cfg.run_at == f"{at['Hour']:02d}:{at['Minute']:02d}"
     assert cfg.keep == int(args[args.index("--keep") + 1])
     assert args[args.index("--out") + 1] == f"{job['WorkingDirectory']}/{cfg.folder}"
@@ -58,7 +67,9 @@ async def settings(tmp_path, monkeypatch):
         runs_dir=tmp_path / "runs",
     )
     path = config / "backup.yaml"
-    path.write_text(path.read_text("utf-8").replace("min_free_mb: 2048", "min_free_mb: 0"))
+    text = path.read_text("utf-8").replace("min_free_mb: 2048", "min_free_mb: 0")
+    assert "\nenabled: false\n" in text  # 배포 기본은 꺼짐 (ADR 0154) — 여기서는 켠 때를 본다
+    path.write_text(text.replace("\nenabled: false\n", "\nenabled: true\n"))
     repo = build_repository(FakeEmbedding(), settings)
     doc = Document(doc_id="own:1", source="own", doc_type="rnd_project", title="지어낸 과제")
     await repo.upsert([doc], [Chunk(chunk_id="own:1#0", doc_id="own:1", ordinal=0, text="배수로")])
@@ -191,6 +202,70 @@ async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_pa
         await asyncio.sleep(0)
         assert calls == ["start"]
     assert calls == ["start", "stop"]
+
+
+def old_copies(tmp_path):
+    """새벽 백업이 남긴 것 — 8벌(보관 수보다 많다)·사진 창고·끊긴 조각."""
+    folder = tmp_path / "data/backups"
+    for name in (
+        *(
+            f"rra-202612{day}-033000.{ext}"
+            for day in range(11, 19)
+            for ext in ("sqlite", "runs.tar.gz")
+        ),
+        "photos/staff-a/runs/20261215090000-0a1b2c3d/x.jpg",
+        ".rra-20261219-033000.part.sqlite",
+    ):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("old")
+    return folder
+
+
+def snapshot(folder):
+    return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
+
+
+async def test_shipped_settings_make_no_backup_and_say_nothing(settings, tmp_path, monkeypatch):
+    """저장소의 설정 그대로 앱을 띄운다 (ADR 0154) — 백업하지도 알리지도 않고, 전에 만든 새벽 백업을
+    건드리지 않는다. 사진 보관함 정리는 하루 한 번 할 일로 이어진다."""
+    shutil.copy2(ROOT / "config/backup.yaml", tmp_path / "config/backup.yaml")
+    settings = settings.model_copy(
+        update={"api_token": SecretStr("t" * 40), "static_dir": str(tmp_path / "web")}
+    )
+    monkeypatch.setattr(
+        "rra.adapters.backup.CommandBackup.__init__", lambda *a, **kw: pytest.fail("백업 명령")
+    )
+    folder = old_copies(tmp_path)
+    kept = snapshot(folder)
+    photos = build_photo_store(settings)
+    now = datetime.now(UTC)
+    old = photos.stage("staff-a", b"old", StoredPhoto(uploaded_at=now - timedelta(hours=73))).id
+    new = photos.stage("staff-a", b"new", StoredPhoto(uploaded_at=now)).id
+    app = build_api(settings, repo=build_repository(FakeEmbedding(), settings), llm=FakeLLM([]))
+    jobs = app.state.api_context.daily_jobs
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0.1)
+        ran = await jobs.run("photo_sweep", now=datetime.now().replace(hour=9))
+        assert ran.ran["photo_sweep"].status == "ok"
+    assert {"label": "사진 보관함 정리"}.items() <= jobs.rows()[-1].items()
+    staging = tmp_path / "data/photos/staff-a/staging"
+    assert {p.stem for p in staging.iterdir()} == {new} and old != new
+    assert snapshot(folder) == kept
+    assert not (tmp_path / "data/backup_watch").exists()
+    assert FileAdminInbox(tmp_path / "data/notifications").items("admin") == []
+
+
+async def test_backup_before_a_deploy_leaves_the_old_nightly_copies(settings, tmp_path):
+    """배포 직전 백업(`--out data/backups-predeploy --keep 5`)은 옛 새벽 백업을 지우지 않는다."""
+    old = old_copies(tmp_path)
+    kept = snapshot(old)
+    _, backup = build_db_maintenance(settings, repo=build_repository(FakeEmbedding(), settings))
+    start = datetime(2027, 1, 1, 9)
+    for day in range(6):
+        backup.clock = lambda day=day: start + timedelta(days=day)
+        report = await backup(tmp_path / "data/backups-predeploy", keep=5)
+    assert len(report.kept) == 5 and snapshot(old) == kept
+    assert "data/backups" not in (ROOT / "tools/deploy.sh").read_text("utf-8")
 
 
 def test_switch_off_builds_nothing(tmp_path):

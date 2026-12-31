@@ -50,7 +50,7 @@ rra runs review RUN [--wait]                 # Argon 검토 n차 (RRA_GEMINI_API
 rra runs edit RUN --from edits.json          # 제안자 편집 반영 → 새 버전 (수정안 사용 | 원문 유지 | 직접 수정)
 rra runs versions RUN | rra runs revert RUN --to v2 | rra runs reopen RUN
 rra runs finalize RUN --out out/proposal.hwpx [--task-type ...] [--department ... --proposer-name ...]  # 유일한 HWPX 경로
-rra reindex | rra db backup --out data/backups --keep 7                              # 임베딩 재색인 / VACUUM INTO 백업
+rra reindex | rra db backup --out data/backups-predeploy --keep 5                    # 임베딩 재색인 / 배포 직전 백업
 rra llm-check --provider gemini | rra api schema                                     # Argon 왕복 / docs/openapi.json
 rra runs purge [--dry-run]                                                           # 보존기간(180일) 지난 run 삭제
 rra ui  [--port 8501]      # Streamlit, 127.0.0.1, RRA_API_TOKEN 필요
@@ -90,7 +90,7 @@ A.X 4.0 Light 는 JSON 형식 성공률 기준(95%)에 못 미쳐 **Qwen2.5-7B-I
 - **2026-12-21**: 기능 확장 A·B·C(PR #214~#243, ADR 0090~0106) — 위 "기능" 표. 운영 버전 53e8078(2026-12-21 07:05, C단계까지 — 배포 전 새 의존성 python-pptx 설치). 검사: pytest 5,440(+25 skip) · vitest 709 · e2e 123건 · import 계약 15 (main 53e8078). REST 155 경로(`docs/openapi.json`), ADR 0001~0106(0088 없음).
   결과·남은 일 `docs/status.md` §7·§3.4, 운영 `deploy/README.md` §1 "기능 확장 A·B·C", 사용법 `docs/pilot-guide.md` §2.5. 아래 줄들은 2026-10-29 기준이다.
 
-- **시범 운영 중**(2026-10-28~, 동료 3명): 운영 맥 launchd(mlx·api·backup·ingest·awake), 외부 주소는 Tailscale Funnel
+- **시범 운영 중**(2026-10-28~, 동료 3명): 운영 맥 launchd(mlx·api·awake 등, 자동 백업은 하지 않음 — ADR 0154), 외부 주소는 Tailscale Funnel
   `https://rra.taile5afcf.ts.net`(ADR 0047), 로그인은 직원 사번·공용 계정·관리 토큰(ADR 0026). 배포 버전 36e0709(2026-10-29 16:06, ① 정책 근거 팝업 #110 — 그 전 c277253 10:48 Research Studio·546f244 09:30,
   `docs/history/deploys/`). 합쳐도 자동 재시작하지 않고 `tools/deploy.sh` 로 배포한다(`docs/pilot-guide.md` §6.3).
 - 흐름 ①~⑥: 아이디어 입력(간편 입력 → 네 칸 → 정책 근거 추천 팝업: 1순위 미리 체크, [적용] 해야 들어감, ADR 0052) → ② 유사과제 확인(표 먼저 → Argon 같음 판정 → [유사함]/[관련 없음], 같은 연작 한 줄, 실시간 검색
